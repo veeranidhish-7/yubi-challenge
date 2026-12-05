@@ -16,7 +16,7 @@ def test_cli_price_sample_bond(tmp_path: Path) -> None:
     data = json.loads(out_file.read_text(encoding="utf-8"))
     assert data["clean_price"] == "974.687053"
     assert data["dirty_price"] == "974.687053"
-    assert "accrued_interest" not in data
+    assert data["accrued_interest"] == "0.000000"
     assert len(data["cash_flows"]) == 3
 
 

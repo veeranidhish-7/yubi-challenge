@@ -252,6 +252,7 @@ class CashFlowRow:
 
     date: date
     amount: Decimal
+    day_count_fraction: Decimal
     discount_factor: Decimal
     present_value: Decimal
 
@@ -259,6 +260,7 @@ class CashFlowRow:
         return {
             "date": self.date.isoformat(),
             "amount": format_decimal_6(self.amount),
+            "day_count_fraction": format_decimal_6(self.day_count_fraction),
             "discount_factor": format_decimal_6(self.discount_factor),
             "present_value": format_decimal_6(self.present_value),
         }
@@ -270,6 +272,7 @@ class PricingResult:
 
     clean_price: Decimal
     dirty_price: Decimal
+    accrued_interest: Decimal
     compounding: str
     compounding_frequency: int | None
     cash_flows: tuple[CashFlowRow, ...]
@@ -278,6 +281,7 @@ class PricingResult:
         out: dict[str, Any] = {
             "clean_price": format_decimal_6(self.clean_price),
             "dirty_price": format_decimal_6(self.dirty_price),
+            "accrued_interest": format_decimal_6(self.accrued_interest),
             "compounding": self.compounding,
             "cash_flows": [cf.to_dict() for cf in self.cash_flows],
         }

@@ -41,20 +41,22 @@ def test_known_answers_stage1(
     assert len(result.cash_flows) == (1 if frequency == 0 else years)
     out = result.to_dict()
     assert out["clean_price"] == format_decimal_6(result.clean_price)
-    assert "accrued_interest" not in out
+    assert out["accrued_interest"] == "0.000000"
 
 
-def test_non_whole_period_rejected_in_stage1() -> None:
+def test_mid_period_pricing_supported_in_stage3() -> None:
     bond = BondInput(
         face_value=Decimal("1000"),
         coupon_rate=Decimal("0.08"),
         frequency=1,
-        settlement_date=date(2026, 1, 1),
-        maturity_date=date(2027, 6, 15),
+        issue_date=date(2026, 1, 1),
+        settlement_date=date(2026, 7, 1),
+        maturity_date=date(2028, 1, 1),
         yield_rate=Decimal("0.08"),
     )
-    with pytest.raises(ValidationError, match="Stage 3 day-count"):
-        price_bond_from_yield(bond)
+    res = price_bond_from_yield(bond)
+    assert res.accrued_interest == Decimal("40")
+    assert res.dirty_price == res.clean_price + res.accrued_interest
 
 
 @given(
