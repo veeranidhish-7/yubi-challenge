@@ -1,0 +1,20 @@
+{
+  "bonds": [
+    {
+      "face_value": "1000",
+      "coupon_rate": "0.08",
+      "frequency": 1,
+      "settlement_date": "2026-01-01",
+      "maturity_date": "2029-01-01",
+      "yield": "0.09"
+    },
+    {
+      "face_value": "1000",
+      "coupon_rate": "0.08",
+      "frequency": 1,
+      "settlement_date": "2026-01-01",
+      "maturity_date": "2029-01-01",
+      "clean_price": "974.687053"
+    }
+  ]
+}

@@ -1,4 +1,4 @@
-.PHONY: run test docker-build docker-run docker-test clean
+.PHONY: run test docker-build docker-run docker-test docker-bench bench clean
 
 IMAGE_NAME := bond-engine:0.1.0
 PYTEST := .venv/bin/pytest
@@ -14,6 +14,11 @@ docker-run:
 
 docker-test: docker-build
 	docker run --rm --entrypoint pytest $(IMAGE_NAME) -v
+
+docker-bench: docker-build
+	docker run --rm --entrypoint python $(IMAGE_NAME) -m bond_engine.benchmark
+
+bench: docker-bench
 
 run: docker-build docker-run
 

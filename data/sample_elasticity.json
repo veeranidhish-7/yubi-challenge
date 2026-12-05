@@ -1,0 +1,9 @@
+{
+  "label": "SYNTHETIC_SAMPLE_DATA",
+  "observations": [
+    {"price": "95.00", "quantity": "110.50"},
+    {"price": "100.00", "quantity": "100.00"},
+    {"price": "105.00", "quantity": "90.75"},
+    {"price": "110.00", "quantity": "82.60"}
+  ]
+}

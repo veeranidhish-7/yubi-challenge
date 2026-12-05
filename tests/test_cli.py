@@ -27,9 +27,12 @@ def test_cli_bad_input_returns_nonzero(tmp_path: Path) -> None:
     assert code == 2
 
 
-def test_cli_unimplemented_subcommands_return_nonzero() -> None:
-    for cmd in ("batch", "elasticity"):
-        assert run_cli([cmd]) == 2
+def test_cli_missing_subcommand_returns_nonzero() -> None:
+    import pytest
+
+    with pytest.raises(SystemExit) as exc_info:
+        run_cli([])
+    assert exc_info.value.code == 2
 
 
 def test_cli_stdin_to_stdout(monkeypatch: object, capsys: object) -> None:

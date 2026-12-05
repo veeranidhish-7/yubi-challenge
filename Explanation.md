@@ -147,3 +147,29 @@ When you buy a bond between two coupon dates, the seller has already earned part
   - `2027-01-01`: Outstanding = `1000` -> coupon = `100`, principal = `500`, total CF = **`600.000000`**.
   - `2028-01-01`: Outstanding = `500` -> coupon = `50`, principal = `500`, total CF = **`550.000000`**.
   - **Price at `10%` yield**: $600 / 1.10 + 550 / 1.10^2 = 545.454545 + 454.545455 = \mathbf{1000.000000}$.
+
+---
+
+## Stage 6: Batch Pricing, Price Elasticity of Demand, and Benchmarks
+
+### What Was Built
+- **Batch Pricing (`src/bond_engine/batch.py`, `src/bond_engine/cli.py`)**: Implements `price_batch(bonds, workers)` and the `batch` CLI subcommand (`--workers N`), supporting serial (`workers=1`) and `ProcessPoolExecutor` parallel execution (`workers > 1`) with deterministic, byte-identical JSON output.
+- **Price Elasticity of Demand (`src/bond_engine/elasticity.py`, `src/bond_engine/cli.py`)**: Separate from bond duration; fits the log-log OLS model $\ln(Q_i) = \alpha + \varepsilon \ln(P_i) + u_i$ in 28-digit `Decimal` precision, reporting `elasticity`, `standard_error`, `intercept`, `r_squared`, and `n_observations`. Rejects `< 3` pairs, non-positive values, and identical prices. Sample data in `data/sample_elasticity.json` is explicitly labeled `SYNTHETIC_SAMPLE_DATA`.
+- **Benchmarks (`src/bond_engine/benchmark.py`, `Makefile`)**: One-command reproducible benchmark (`make bench` / `make docker-bench`) measuring 1x (500 bonds) and 10x (5,000 bonds) loads, throughput (bonds/sec), p50/p95/p99 latency, and full environment metadata.
+
+### Test & Benchmark Results (in Docker)
+- **In Docker (`make docker-test`)**: **99 passed in 1.13s** (including serial-vs-parallel byte-identical batch output, exact power-law elasticity recovery, validation errors, and CLI tests).
+- **In Docker (`make docker-bench`)** on Python `3.13.0`, `Linux-6.12.76-linuxkit-aarch64`, 8 CPUs, `3.83 GiB` RAM, `QuantLib 1.44`:
+  - **1x (500 bonds)**: Serial `583.17 bonds/s` (`p50 = 1.227 ms`, `p95 = 3.8986 ms`, `p99 = 7.6002 ms`); Parallel (4 workers) `1920.68 bonds/s` (`0.2603s`).
+  - **10x (5000 bonds)**: Serial `559.20 bonds/s` (`p50 = 1.2607 ms`, `p95 = 3.965 ms`, `p99 = 7.665 ms`); Parallel (4 workers) `1765.96 bonds/s` (`2.8313s`).
+
+### What Is Still Unverified
+- Stage 7: 1000-bond random QuantLib cross-check (with largest-difference report), edge-case sweep, clean Docker build, and final `SUBMISSION.md` (<= 800 words).
+
+### Plain-Language Explanation & Worked Example
+- **Batch Pricing**: Prices a list of bonds either one-by-one or across multiple CPU cores, always returning results in the exact input order so the JSON output is byte-identical.
+- **Price Elasticity of Demand**: Measures how sensitive buyer demand is to price changes ($\varepsilon = \%\Delta Q / \%\Delta P$). By taking natural logs of `(price, quantity)` pairs and fitting a straight line, the slope $\varepsilon$ is the elasticity and the regression standard error measures its uncertainty.
+
+- **Worked Example (Exact Power-Law Elasticity)**:
+  - Observations: `(10, 10)`, `(20, 2.5)`, `(40, 0.625)` (where $Q = 1000 \cdot P^{-2}$).
+  - Log-log regression fits $\ln(Q) = \ln(1000) - 2 \cdot \ln(P)$, returning `elasticity = "-2.000000"`, `standard_error = "0.000000"`, `r_squared = "1.000000"`.
