@@ -1,33 +1,30 @@
-# Stage 3 Explanation
+# Stage 4 Explanation
 
 ## What Was Built
-- **Day-count engine (`src/bond_engine/day_count.py`)**:
-  - `30/360_BOND_BASIS` (ISDA / US 30/360 Bond Basis: if `d1 == 31` -> `30`; if `d2 == 31` and `d1 == 30` -> `30`).
-  - `ACT/365F` (`actual_days / 365`).
-  - `ACT/360` (`actual_days / 360`).
-  - `ACT/ACT_ICMA` (`actual_days / (frequency * ref_period_days)` using the notional regular reference period for stubs).
-- **Accrued interest & mid-period pricing (`src/bond_engine/pricing.py`, `src/bond_engine/models.py`)**:
-  - Computes `accrued_interest` from the current period's `accrual_start` to `settlement_date`.
-  - Computes each period's `day_count_fraction` and coupon amount.
-  - Discounts mid-period settlements using Section 11's rule: `(remaining_dcf / total_dcf + k) / frequency` (fraction of the current period remaining plus whole periods).
-  - Computes `clean_price = dirty_price - accrued_interest` with full 28-digit `Decimal` precision and outputs `accrued_interest` and `day_count_fraction` rounded to 6 decimals (`ROUND_HALF_EVEN`).
+- **YTM Solver (`src/bond_engine/solver.py`)**: Safeguarded Newton-Raphson solver using the analytical derivative $dP/dy$ with automatic bracket expansion (`[y_low, y_high]`) and bisection fallback whenever a Newton step leaves the bracket. Handles par, discount, premium, negative-yield, zero-coupon, and mid-period bonds.
+- **Risk Metrics (`src/bond_engine/pricing.py`, `src/bond_engine/models.py`)**:
+  - **Macaulay duration**: $\frac{\sum t_i \cdot PV_i}{P_{\text{dirty}}}$
+  - **Modified duration**: $\frac{D_{\text{Mac}}}{1 + y/m}$ for `PERIODIC` compounding ($D_{\text{Mac}}$ for `CONTINUOUS`).
+  - **Convexity**: $\frac{\sum t_i (t_i + 1/m) PV_i}{P_{\text{dirty}}(1 + y/m)^2}$ for `PERIODIC` ($\frac{\sum t_i^2 PV_i}{P_{\text{dirty}}}$ for `CONTINUOUS`).
+  - **DV01**: Positive central difference $(P(y - 1\text{bp}) - P(y + 1\text{bp})) / 2$ per Section 11.
+- **CLI & Input (`src/bond_engine/models.py`, `src/bond_engine/cli.py`)**: `price` now accepts `clean_price` (solving and outputting `yield`) as well as `yield`.
 
 ## Test Results
-- **In Docker (`make docker-test`)**: **65 passed** (see real output below).
-- **Section 5 known answers**: `1 Jan 2026 to 1 Jul 2026` -> `30/360_BOND_BASIS = 0.5`, `ACT/365F = 181/365`, `ACT/360 = 181/360`, `ACT/ACT_ICMA = 0.5`.
-- **Property test (Hypothesis)**: `dirty_price == clean_price + accrued_interest` across random dates, frequencies, coupons, yields, and all 4 day-count conventions.
-- **QuantLib cross-check**: `accrued_interest` matches QuantLib to `< 1e-8` across all 4 day-count conventions (including short stubs and EOM schedules), and `clean_price` / `dirty_price` match QuantLib to `< 1e-8` for `ACT/ACT_ICMA` and regular `30/360_BOND_BASIS`. (For `ACT/365F`, `ACT/360`, EOM `30/360`, and stubs, QuantLib discounts using cumulative `yearFraction(settle, cf_date)` rather than Section 11's `(remaining/total + idx)/freq`.)
+- **In Docker (`make docker-test`)**: **80 passed** (see real output below).
+- **Section 5 known answers**: `8%, 3 years, yield 9%` -> Macaulay duration `2.780316` (`~2.780`), modified duration `2.550748` (`~2.551`).
+- **YTM known answers**: `974.687053 -> 0.090000`, `1000.000000 -> 0.080000`, `1026.243172 -> 0.070000`, `826.446281` (zero-coupon) `-> 0.100000`, plus negative-yield solve.
+- **Property test (Hypothesis)**: `Price -> yield -> price` round-trip recovers `y` within `1e-11` and `clean_price` within `1e-10` across `PERIODIC` and `CONTINUOUS` compounding.
+- **QuantLib cross-check**: Macaulay duration (`< 1e-8`), modified duration (`< 1e-8`), convexity (`< 1e-6`), and `bondYield` (`< 1e-8`) all match QuantLib.
 
 ## What Is Still Unverified
-- Stages 4–7: YTM solver (`clean_price` input), Macaulay/modified duration, convexity, DV01, zero curves, amortising bonds, 1000-bond QuantLib cross-check, `batch`, `bootstrap`, `elasticity`, and benchmarks.
+- Stages 5–7: zero curves, interpolation, bootstrapping, amortising bonds, 1000-bond QuantLib cross-check, `batch`, `elasticity`, and benchmarks.
 
 ## Plain-Language Explanation & Worked Example
-When you buy a bond between two coupon dates, the seller has already earned part of the next coupon. That earned portion is **accrued interest**. The total cash you pay is the **dirty price** (present value of all future cash flows), and the quoted market price excluding accrued interest is the **clean price** (`clean = dirty - accrued`). **Day-count conventions** define exactly how we measure the fraction of a year between two dates.
+- **Duration** measures how sensitive a bond's price is to interest-rate changes (roughly the weighted-average time until you receive your cash flows). **Convexity** captures the curvature of the price-yield curve (why prices rise faster when yields fall than they drop when yields rise). **DV01** is the exact dollar price change for a 1-basis-point (`0.01%`) drop in yield.
+- **YTM Solver**: When you give a market `clean_price` instead of a yield, the engine finds the exact yield `y` whose discounted cash flows match `clean_price + accrued_interest`, using Newton-Raphson for fast convergence and bisection as a safety net so it never diverges.
 
-### Worked Example
-- **Inputs**: Face = `1000`, coupon = `8%`, `frequency = 1` (annual), `issue_date = 2026-01-01`, `settlement_date = 2026-07-01`, `maturity_date = 2028-01-01`, `day_count = 30/360_BOND_BASIS`, `yield = 8%`.
-- **Accrued fraction** (`2026-01-01` to `2026-07-01` under `30/360_BOND_BASIS`): `180 / 360 = 0.5`.
-- **Accrued interest**: `1000 * 0.08 * 0.5 = 40.000000`.
-- **Remaining fraction of current period**: `0.5 / 1.0 = 0.5`, so cash flows at `2027-01-01` (`80`) and `2028-01-01` (`1080`) are discounted by `0.5` and `1.5` years at `8%`:
-  - `dirty_price` = $80 / 1.08^{0.5} + 1080 / 1.08^{1.5} = 1039.230485$
-  - `clean_price` = $1039.230485 - 40.000000 = \mathbf{999.230485}$.
+### Worked Example (`data/sample_bond.json`: Face 1000, 8%, 3 years, yield 9%)
+- Present values: $PV_1 = 73.394495$, $PV_2 = 67.334399$, $PV_3 = 833.958158$, total $P = 974.687053$.
+- **Macaulay duration**: $(1 \cdot 73.394495 + 2 \cdot 67.334399 + 3 \cdot 833.958158) / 974.687053 = \mathbf{2.780316}$ years.
+- **Modified duration**: $2.780316 / 1.09 = \mathbf{2.550748}$.
+- **DV01**: $(P(0.0899) - P(0.0901)) / 2 = \mathbf{0.248618}$ (for a 1bp yield move on 1000 face).

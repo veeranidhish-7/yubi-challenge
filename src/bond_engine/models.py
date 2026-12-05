@@ -91,7 +91,8 @@ class BondInput:
     frequency: int
     settlement_date: date
     maturity_date: date
-    yield_rate: Decimal
+    yield_rate: Decimal | None = None
+    clean_price: Decimal | None = None
     issue_date: date | None = None
     day_count: str = "30/360_BOND_BASIS"
     business_day_convention: str = "UNADJUSTED"
@@ -158,15 +159,23 @@ class BondInput:
                     f"got {self.compounding_frequency!r}."
                 )
 
-        if not self.yield_rate.is_finite():
-            raise ValidationError(f"'yield' must be finite, got {self.yield_rate}.")
-        if self.compounding == "PERIODIC":
-            assert self.compounding_frequency is not None
-            if self.yield_rate <= Decimal(-self.compounding_frequency):
-                raise ValidationError(
-                    f"'yield' ({self.yield_rate}) must be > -{self.compounding_frequency} "
-                    f"for PERIODIC compounding."
-                )
+        if (self.yield_rate is None) == (self.clean_price is None):
+            raise ValidationError("Exactly one of 'yield_rate' or 'clean_price' must be set.")
+
+        if self.yield_rate is not None:
+            if not self.yield_rate.is_finite():
+                raise ValidationError(f"'yield' must be finite, got {self.yield_rate}.")
+            if self.compounding == "PERIODIC":
+                assert self.compounding_frequency is not None
+                if self.yield_rate <= Decimal(-self.compounding_frequency):
+                    raise ValidationError(
+                        f"'yield' ({self.yield_rate}) must be > -{self.compounding_frequency} "
+                        f"for PERIODIC compounding."
+                    )
+
+        if self.clean_price is not None:
+            if not self.clean_price.is_finite() or self.clean_price <= Decimal("0"):
+                raise ValidationError(f"'clean_price' must be > 0, got {self.clean_price}.")
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> BondInput:
@@ -183,23 +192,24 @@ class BondInput:
             raise ValidationError(
                 "Input must provide exactly one of 'yield', 'clean_price', or 'zero_curve'."
             )
-        if quote_keys[0] != "yield":
+        if quote_keys[0] == "zero_curve":
             raise ValidationError(
-                f"Stage 1-2 supports only 'yield' input; '{quote_keys[0]}' is not supported yet."
+                "Stage 4 supports 'yield' and 'clean_price' inputs; 'zero_curve' is scheduled for Stage 5."
             )
         if "amortisation" in data and data["amortisation"] is not None:
             raise ValidationError(
-                "Stage 1-2 supports only bullet bonds; 'amortisation' is not supported yet."
+                "Stage 4 supports only bullet bonds; 'amortisation' is scheduled for Stage 5."
             )
 
-        required = ("face_value", "coupon_rate", "frequency", "settlement_date", "maturity_date", "yield")
+        required = ("face_value", "coupon_rate", "frequency", "settlement_date", "maturity_date")
         missing = [k for k in required if k not in data]
         if missing:
             raise ValidationError(f"Missing required field(s): {', '.join(missing)}.")
 
         face_value = _parse_decimal_str(data["face_value"], "face_value")
         coupon_rate = _parse_decimal_str(data["coupon_rate"], "coupon_rate")
-        yield_rate = _parse_decimal_str(data["yield"], "yield")
+        yield_rate = _parse_decimal_str(data["yield"], "yield") if "yield" in data else None
+        clean_price = _parse_decimal_str(data["clean_price"], "clean_price") if "clean_price" in data else None
 
         raw_freq = data["frequency"]
         if isinstance(raw_freq, bool) or not isinstance(raw_freq, int):
@@ -237,6 +247,7 @@ class BondInput:
             settlement_date=settlement_date,
             maturity_date=maturity_date,
             yield_rate=yield_rate,
+            clean_price=clean_price,
             issue_date=issue_date,
             day_count=day_count,
             business_day_convention=bdc,
@@ -273,18 +284,29 @@ class PricingResult:
     clean_price: Decimal
     dirty_price: Decimal
     accrued_interest: Decimal
+    macaulay_duration: Decimal
+    modified_duration: Decimal
+    convexity: Decimal
+    dv01: Decimal
     compounding: str
     compounding_frequency: int | None
     cash_flows: tuple[CashFlowRow, ...]
+    solved_yield: Decimal | None = None
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {
             "clean_price": format_decimal_6(self.clean_price),
             "dirty_price": format_decimal_6(self.dirty_price),
             "accrued_interest": format_decimal_6(self.accrued_interest),
+            "macaulay_duration": format_decimal_6(self.macaulay_duration),
+            "modified_duration": format_decimal_6(self.modified_duration),
+            "convexity": format_decimal_6(self.convexity),
+            "dv01": format_decimal_6(self.dv01),
             "compounding": self.compounding,
             "cash_flows": [cf.to_dict() for cf in self.cash_flows],
         }
         if self.compounding == "PERIODIC" and self.compounding_frequency is not None:
             out["compounding_frequency"] = self.compounding_frequency
+        if self.solved_yield is not None:
+            out["yield"] = format_decimal_6(self.solved_yield)
         return out

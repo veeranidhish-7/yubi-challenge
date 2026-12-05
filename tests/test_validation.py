@@ -98,9 +98,19 @@ def test_exactly_one_quote_field_required() -> None:
         BondInput.from_dict(payload)
 
     del payload["yield"]
-    payload["clean_price"] = "1000"
-    with pytest.raises(ValidationError, match="supports only 'yield'"):
+    del payload["clean_price"]
+    payload["zero_curve"] = [{"tenor_years": "1", "rate": "0.05"}]
+    with pytest.raises(ValidationError, match="Stage 5"):
         BondInput.from_dict(payload)
+
+
+def test_bad_clean_price_rejected() -> None:
+    payload = _base_payload()
+    del payload["yield"]
+    for bad in ("0", "-100", "NaN", 1000):
+        payload["clean_price"] = bad
+        with pytest.raises(ValidationError):
+            BondInput.from_dict(payload)
 
 
 def test_zero_coupon_requires_compounding_frequency_for_periodic() -> None:

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Sequence
 
 from bond_engine.models import BondInput, ValidationError
-from bond_engine.pricing import price_bond_from_yield
+from bond_engine.pricing import price_bond
 
 
 def _reject_non_standard_constant(token: str) -> None:
@@ -31,7 +31,7 @@ def _handle_price(input_path: Path | None, output_path: Path | None) -> int:
     raw_text = input_path.read_text(encoding="utf-8") if input_path else sys.stdin.read()
     payload = parse_json_payload(raw_text)
     bond = BondInput.from_dict(payload)
-    result = price_bond_from_yield(bond)
+    result = price_bond(bond)
     output_text = json.dumps(result.to_dict(), indent=2, sort_keys=True) + "\n"
 
     if output_path:
