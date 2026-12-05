@@ -173,3 +173,33 @@ When you buy a bond between two coupon dates, the seller has already earned part
 - **Worked Example (Exact Power-Law Elasticity)**:
   - Observations: `(10, 10)`, `(20, 2.5)`, `(40, 0.625)` (where $Q = 1000 \cdot P^{-2}$).
   - Log-log regression fits $\ln(Q) = \ln(1000) - 2 \cdot \ln(P)$, returning `elasticity = "-2.000000"`, `standard_error = "0.000000"`, `r_squared = "1.000000"`.
+
+---
+
+## Stage 7: Edge Cases, 1,000-Bond QuantLib Cross-Check, Clean Docker Build, and Documents
+
+### What Was Built
+- **1,000-Bond QuantLib Cross-Check & Edge Cases (`tests/test_stage7_quantlib_1000_and_edges.py`)**:
+  - Cross-checked 1,000 random `ACT/ACT_ICMA` bonds (varying face `100`–`10000`, coupon `0%`–`15%`, frequencies `{1, 2, 4, 12}`, yields `0.5%`–`18%`, short first stubs, EOM leap-year schedules, and mid-period settlements, plus 100 YTM solves) against QuantLib `1.44`.
+  - Added edge-case tests for 1-day-to-maturity settlement, leap-day (`2028-02-29`) settlement, and `0%` YTM.
+- **Documentation (`README.md`, `SUBMISSION.md`, `Explanation.md`)**:
+  - Finalized `README.md` (architecture, data flow, run/test/benchmark commands, limitations).
+  - Finalized `SUBMISSION.md` under 800 words with all required Section 9 headings, placeholders for personal details, real benchmark numbers, and real `AI_LOG.md` entries.
+
+### Test Results (in Docker)
+- **In Docker (`make docker-test`)**: **103 passed in 2.51s**.
+- **1,000-bond QuantLib `1.44` max differences**:
+  - `max_accrued_diff = 1.155e-12`
+  - `max_clean_diff = 4.964e-11`
+  - `max_dirty_diff = 4.930e-11`
+  - `max_ytm_diff = 2.370e-15`
+
+### What Is Still Unverified
+- Personal candidate fields in `SUBMISSION.md` (`Candidate Name`, `College & Roll Number`, `Repository Link`, `Commit Hash`) are left as placeholders for the user to fill in.
+
+### Plain-Language Explanation & Worked Example
+In Stage 7 we stress-tested the engine against an independent industry library (QuantLib) across 1,000 randomized bonds—including leap years, short stubs, month-end schedules, and mid-period settlements—to prove our `Decimal` math agrees to ~11+ decimal places (`< 5e-11`).
+
+- **Worked Example (1-Day-to-Maturity Edge Case)**:
+  - `face_value = "1000"`, `coupon_rate = "0.06"`, `frequency = 2`, `issue_date = 2026-01-01`, `settlement_date = 2026-06-30`, `maturity_date = 2026-07-01`, `day_count = ACT/365F`, `yield = "0.05"`.
+  - Even with only 1 day remaining, `dirty_price = clean_price + accrued_interest` holds identically and the final coupon + principal cash flow is discounted cleanly.
