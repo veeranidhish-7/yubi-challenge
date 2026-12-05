@@ -1,13 +1,14 @@
 {
-  "face_value": 1000,
-  "coupon_rate": 0.08,
+  "face_value": "1000",
+  "coupon_rate": "0.08",
   "frequency": 1,
   "issue_date": "2026-01-01",
   "settlement_date": "2026-01-01",
   "maturity_date": "2029-01-01",
-  "day_count": "30/360",
-  "business_day_convention": "unadjusted",
+  "day_count": "30/360_BOND_BASIS",
+  "business_day_convention": "UNADJUSTED",
   "holidays": [],
-  "compounding": "annual",
-  "yield": 0.09
+  "compounding": "PERIODIC",
+  "compounding_frequency": 1,
+  "yield": "0.09"
 }

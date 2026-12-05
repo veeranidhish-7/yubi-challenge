@@ -1,4 +1,4 @@
-"""Stage 1 known-answer and property tests for fixed-coupon pricing."""
+"""Stage 1 known-answer and property tests for fixed-coupon and zero-coupon pricing."""
 
 from __future__ import annotations
 
@@ -9,36 +9,39 @@ import json
 from hypothesis import given, strategies as st
 import pytest
 
-from bond_engine.models import BondInput, ValidationError
+from bond_engine.models import BondInput, ValidationError, format_decimal_6
 from bond_engine.pricing import price_bond_from_yield
 
 
 @pytest.mark.parametrize(
-    "coupon_rate,years,yield_rate,expected_price",
+    "coupon_rate,frequency,years,yield_rate,expected_2dp",
     [
-        ("0.08", 3, "0.09", "974.69"),
-        ("0.08", 3, "0.08", "1000.00"),
-        ("0.08", 3, "0.07", "1026.24"),
-        ("0.00", 2, "0.10", "826.45"),
+        ("0.08", 1, 3, "0.09", "974.69"),
+        ("0.08", 1, 3, "0.08", "1000.00"),
+        ("0.08", 1, 3, "0.07", "1026.24"),
+        ("0.00", 0, 2, "0.10", "826.45"),
     ],
 )
 def test_known_answers_stage1(
-    coupon_rate: str, years: int, yield_rate: str, expected_price: str
+    coupon_rate: str, frequency: int, years: int, yield_rate: str, expected_2dp: str
 ) -> None:
     bond = BondInput(
         face_value=Decimal("1000"),
         coupon_rate=Decimal(coupon_rate),
-        frequency=1,
+        frequency=frequency,
         settlement_date=date(2026, 1, 1),
         maturity_date=date(2026 + years, 1, 1),
         yield_rate=Decimal(yield_rate),
-        compounding="annual",
+        compounding="PERIODIC",
+        compounding_frequency=1,
     )
     result = price_bond_from_yield(bond)
-    assert result.clean_price == Decimal(expected_price)
-    assert result.dirty_price == Decimal(expected_price)
-    assert result.accrued_interest == Decimal("0.00")
-    assert len(result.cash_flows) == years
+    assert f"{result.clean_price:.2f}" == expected_2dp
+    assert f"{result.dirty_price:.2f}" == expected_2dp
+    assert len(result.cash_flows) == (1 if frequency == 0 else years)
+    out = result.to_dict()
+    assert out["clean_price"] == format_decimal_6(result.clean_price)
+    assert "accrued_interest" not in out
 
 
 def test_non_whole_period_rejected_in_stage1() -> None:
@@ -50,7 +53,7 @@ def test_non_whole_period_rejected_in_stage1() -> None:
         maturity_date=date(2027, 6, 15),
         yield_rate=Decimal("0.08"),
     )
-    with pytest.raises(ValidationError, match="whole coupon periods"):
+    with pytest.raises(ValidationError, match="settlement on coupon dates"):
         price_bond_from_yield(bond)
 
 

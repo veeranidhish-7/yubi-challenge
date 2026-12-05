@@ -1,4 +1,4 @@
-"""Tests for input validation and error handling."""
+"""Tests for input validation and error handling (Section 11)."""
 
 from __future__ import annotations
 
@@ -10,17 +10,18 @@ from bond_engine.models import BondInput, ValidationError
 
 def _base_payload() -> dict:
     return {
-        "face_value": 1000,
-        "coupon_rate": 0.08,
+        "face_value": "1000",
+        "coupon_rate": "0.08",
         "frequency": 1,
         "issue_date": "2026-01-01",
         "settlement_date": "2026-01-01",
         "maturity_date": "2029-01-01",
-        "day_count": "30/360",
-        "business_day_convention": "unadjusted",
+        "day_count": "30/360_BOND_BASIS",
+        "business_day_convention": "UNADJUSTED",
         "holidays": [],
-        "compounding": "annual",
-        "yield": 0.09,
+        "compounding": "PERIODIC",
+        "compounding_frequency": 1,
+        "yield": "0.09",
     }
 
 
@@ -28,9 +29,10 @@ def test_valid_payload_succeeds() -> None:
     bond = BondInput.from_dict(_base_payload())
     assert str(bond.face_value) == "1000"
     assert bond.frequency == 1
+    assert bond.compounding_frequency == 1
 
 
-@pytest.mark.parametrize("bad_face", [-1000, 0, "-0.01", "NaN", "Infinity", True, None, "abc"])
+@pytest.mark.parametrize("bad_face", ["-1000", "0", "-0.01", "NaN", "Infinity", 1000, True, None, "abc"])
 def test_bad_face_value_rejected(bad_face: object) -> None:
     payload = _base_payload()
     payload["face_value"] = bad_face
@@ -61,18 +63,54 @@ def test_issue_after_settlement_rejected() -> None:
     [
         ("day_count", "30E/365"),
         ("business_day_convention", "next_tuesday"),
-        ("compounding", "quarterly_weird"),
+        ("compounding", "annual"),
+        ("compounding_frequency", 3),
         ("frequency", 3),
         ("frequency", True),
         ("yield", "NaN"),
-        ("yield", -1),
-        ("coupon_rate", -0.01),
+        ("yield", 0.09),
+        ("yield", "-1"),
+        ("coupon_rate", "-0.01"),
     ],
 )
 def test_unknown_conventions_and_invalid_values_rejected(field: str, bad_val: object) -> None:
     payload = _base_payload()
     payload[field] = bad_val
     with pytest.raises(ValidationError):
+        BondInput.from_dict(payload)
+
+
+def test_unknown_field_rejected() -> None:
+    payload = _base_payload()
+    payload["extra_field"] = "oops"
+    with pytest.raises(ValidationError, match="Unknown input field"):
+        BondInput.from_dict(payload)
+
+
+def test_exactly_one_quote_field_required() -> None:
+    payload = _base_payload()
+    payload["clean_price"] = "1000"
+    with pytest.raises(ValidationError, match="exactly one"):
+        BondInput.from_dict(payload)
+
+    del payload["yield"]
+    with pytest.raises(ValidationError, match="Stage 1 supports only 'yield'"):
+        BondInput.from_dict(payload)
+
+
+def test_zero_coupon_requires_compounding_frequency_for_periodic() -> None:
+    payload = _base_payload()
+    payload["frequency"] = 0
+    payload["coupon_rate"] = "0"
+    del payload["compounding_frequency"]
+    with pytest.raises(ValidationError, match="compounding_frequency"):
+        BondInput.from_dict(payload)
+
+
+def test_amortisation_rejected_in_stage1() -> None:
+    payload = _base_payload()
+    payload["amortisation"] = [{"date": "2027-01-01", "principal": "500"}]
+    with pytest.raises(ValidationError, match="bullet bonds"):
         BondInput.from_dict(payload)
 
 

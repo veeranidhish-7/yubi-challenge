@@ -27,47 +27,53 @@ def parse_json_payload(raw_text: str) -> dict:
     return data
 
 
+def _handle_price(input_path: Path | None, output_path: Path | None) -> int:
+    raw_text = input_path.read_text(encoding="utf-8") if input_path else sys.stdin.read()
+    payload = parse_json_payload(raw_text)
+    bond = BondInput.from_dict(payload)
+    result = price_bond_from_yield(bond)
+    output_text = json.dumps(result.to_dict(), indent=2, sort_keys=True) + "\n"
+
+    if output_path:
+        output_path.write_text(output_text, encoding="utf-8")
+    else:
+        sys.stdout.write(output_text)
+    return 0
+
+
 def run_cli(argv: Sequence[str] | None = None) -> int:
     """Execute the CLI and return an exit code."""
     parser = argparse.ArgumentParser(
         prog="bond-engine",
         description="High-precision deterministic bond pricing engine.",
     )
-    parser.add_argument(
-        "--input",
-        "-i",
-        type=Path,
-        default=None,
-        help="Path to input JSON file (defaults to stdin).",
-    )
-    parser.add_argument(
-        "--output",
-        "-o",
-        type=Path,
-        default=None,
-        help="Path to output JSON file (defaults to stdout).",
-    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    price_parser = subparsers.add_parser("price", help="Price a single bond.")
+    price_parser.add_argument("--input", "-i", type=Path, default=None, help="Input JSON file (default: stdin).")
+    price_parser.add_argument("--output", "-o", type=Path, default=None, help="Output JSON file (default: stdout).")
+
+    for name, help_text in (
+        ("batch", "Price a batch of bonds (Stage 6)."),
+        ("bootstrap", "Bootstrap a zero curve (Stage 5)."),
+        ("elasticity", "Estimate price elasticity of demand (Stage 6)."),
+    ):
+        sub = subparsers.add_parser(name, help=help_text)
+        sub.add_argument("--input", "-i", type=Path, default=None)
+        sub.add_argument("--output", "-o", type=Path, default=None)
 
     args = parser.parse_args(argv)
 
     try:
-        raw_text = args.input.read_text(encoding="utf-8") if args.input else sys.stdin.read()
-        payload = parse_json_payload(raw_text)
-        bond = BondInput.from_dict(payload)
-        result = price_bond_from_yield(bond)
-        output_text = json.dumps(result.to_dict(), indent=2, sort_keys=True) + "\n"
+        if args.command == "price":
+            return _handle_price(args.input, args.output)
+        raise ValidationError(f"Subcommand '{args.command}' is not implemented in Stage 1.")
     except ValidationError as exc:
         print(f"Validation error: {exc}", file=sys.stderr)
         return 2
     except OSError as exc:
         print(f"I/O error: {exc}", file=sys.stderr)
         return 1
-
-    if args.output:
-        args.output.write_text(output_text, encoding="utf-8")
-    else:
-        sys.stdout.write(output_text)
-    return 0
 
 
 def main() -> None:
