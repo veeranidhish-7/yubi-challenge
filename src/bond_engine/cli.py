@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
+from bond_engine.bootstrap import bootstrap_zero_curve, parse_bootstrap_input
 from bond_engine.models import BondInput, ValidationError
 from bond_engine.pricing import price_bond
 
@@ -32,6 +33,20 @@ def _handle_price(input_path: Path | None, output_path: Path | None) -> int:
     payload = parse_json_payload(raw_text)
     bond = BondInput.from_dict(payload)
     result = price_bond(bond)
+    output_text = json.dumps(result.to_dict(), indent=2, sort_keys=True) + "\n"
+
+    if output_path:
+        output_path.write_text(output_text, encoding="utf-8")
+    else:
+        sys.stdout.write(output_text)
+    return 0
+
+
+def _handle_bootstrap(input_path: Path | None, output_path: Path | None) -> int:
+    raw_text = input_path.read_text(encoding="utf-8") if input_path else sys.stdin.read()
+    payload = parse_json_payload(raw_text)
+    settlement_date, compounding, comp_freq, instruments = parse_bootstrap_input(payload)
+    result = bootstrap_zero_curve(settlement_date, compounding, comp_freq, instruments)
     output_text = json.dumps(result.to_dict(), indent=2, sort_keys=True) + "\n"
 
     if output_path:
@@ -67,7 +82,9 @@ def run_cli(argv: Sequence[str] | None = None) -> int:
     try:
         if args.command == "price":
             return _handle_price(args.input, args.output)
-        raise ValidationError(f"Subcommand '{args.command}' is not implemented in Stage 1.")
+        if args.command == "bootstrap":
+            return _handle_bootstrap(args.input, args.output)
+        raise ValidationError(f"Subcommand '{args.command}' is not implemented in Stage 5.")
     except ValidationError as exc:
         print(f"Validation error: {exc}", file=sys.stderr)
         return 2

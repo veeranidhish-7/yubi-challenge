@@ -1,0 +1,30 @@
+{
+  "settlement_date": "2026-01-01",
+  "compounding": "CONTINUOUS",
+  "instruments": [
+    {
+      "maturity_date": "2026-07-01",
+      "face_value": "1000",
+      "coupon_rate": "0.04",
+      "frequency": 2,
+      "day_count": "ACT/365F",
+      "clean_price": "998.00"
+    },
+    {
+      "maturity_date": "2027-01-01",
+      "face_value": "1000",
+      "coupon_rate": "0.045",
+      "frequency": 2,
+      "day_count": "ACT/365F",
+      "clean_price": "996.00"
+    },
+    {
+      "maturity_date": "2028-01-01",
+      "face_value": "1000",
+      "coupon_rate": "0.05",
+      "frequency": 2,
+      "day_count": "ACT/365F",
+      "clean_price": "995.00"
+    }
+  ]
+}

@@ -99,8 +99,8 @@ def test_exactly_one_quote_field_required() -> None:
 
     del payload["yield"]
     del payload["clean_price"]
-    payload["zero_curve"] = [{"tenor_years": "1", "rate": "0.05"}]
-    with pytest.raises(ValidationError, match="Stage 5"):
+    payload["zero_curve"] = []
+    with pytest.raises(ValidationError, match="at least one"):
         BondInput.from_dict(payload)
 
 
@@ -122,10 +122,10 @@ def test_zero_coupon_requires_compounding_frequency_for_periodic() -> None:
         BondInput.from_dict(payload)
 
 
-def test_amortisation_rejected_in_stage1() -> None:
+def test_amortisation_bad_sum_rejected() -> None:
     payload = _base_payload()
     payload["amortisation"] = [{"date": "2027-01-01", "principal": "500"}]
-    with pytest.raises(ValidationError, match="bullet bonds"):
+    with pytest.raises(ValidationError, match="sum to face_value"):
         BondInput.from_dict(payload)
 
 

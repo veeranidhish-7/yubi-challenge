@@ -83,8 +83,34 @@ def _parse_date(value: Any, field_name: str) -> date:
 
 
 @dataclass(frozen=True)
+class ZeroCurvePoint:
+    """Single point on a zero-rate curve."""
+
+    tenor_years: Decimal
+    rate: Decimal
+
+    def __post_init__(self) -> None:
+        if not self.tenor_years.is_finite() or self.tenor_years <= Decimal("0"):
+            raise ValidationError(f"'tenor_years' must be > 0, got {self.tenor_years}.")
+        if not self.rate.is_finite():
+            raise ValidationError(f"'rate' must be finite, got {self.rate}.")
+
+
+@dataclass(frozen=True)
+class AmortisationEvent:
+    """Scheduled principal repayment on a coupon date."""
+
+    date: date
+    principal: Decimal
+
+    def __post_init__(self) -> None:
+        if not self.principal.is_finite() or self.principal <= Decimal("0"):
+            raise ValidationError(f"Amortisation 'principal' must be > 0, got {self.principal}.")
+
+
+@dataclass(frozen=True)
 class BondInput:
-    """Validated input specification for a fixed-rate or zero-coupon bullet bond."""
+    """Validated input specification for a fixed-rate, zero-coupon, or amortising bond."""
 
     face_value: Decimal
     coupon_rate: Decimal
@@ -93,6 +119,8 @@ class BondInput:
     maturity_date: date
     yield_rate: Decimal | None = None
     clean_price: Decimal | None = None
+    zero_curve: tuple[ZeroCurvePoint, ...] | None = None
+    amortisation: tuple[AmortisationEvent, ...] | None = None
     issue_date: date | None = None
     day_count: str = "30/360_BOND_BASIS"
     business_day_convention: str = "UNADJUSTED"
@@ -159,8 +187,9 @@ class BondInput:
                     f"got {self.compounding_frequency!r}."
                 )
 
-        if (self.yield_rate is None) == (self.clean_price is None):
-            raise ValidationError("Exactly one of 'yield_rate' or 'clean_price' must be set.")
+        quote_count = sum(x is not None for x in (self.yield_rate, self.clean_price, self.zero_curve))
+        if quote_count != 1:
+            raise ValidationError("Exactly one of 'yield_rate', 'clean_price', or 'zero_curve' must be set.")
 
         if self.yield_rate is not None:
             if not self.yield_rate.is_finite():
@@ -177,6 +206,35 @@ class BondInput:
             if not self.clean_price.is_finite() or self.clean_price <= Decimal("0"):
                 raise ValidationError(f"'clean_price' must be > 0, got {self.clean_price}.")
 
+        if self.zero_curve is not None:
+            if len(self.zero_curve) == 0:
+                raise ValidationError("'zero_curve' must contain at least one point.")
+            tenors = [p.tenor_years for p in self.zero_curve]
+            if len(set(tenors)) != len(tenors):
+                raise ValidationError("'zero_curve' must not contain duplicate 'tenor_years'.")
+            if self.compounding == "PERIODIC":
+                assert self.compounding_frequency is not None
+                m = Decimal(self.compounding_frequency)
+                for p in self.zero_curve:
+                    if p.rate <= -m:
+                        raise ValidationError(
+                            f"Zero curve rate ({p.rate}) must be > -{m} for PERIODIC compounding."
+                        )
+
+        if self.amortisation is not None:
+            if self.frequency == 0:
+                raise ValidationError("Amortisation is not supported for zero-coupon bonds (frequency=0).")
+            if len(self.amortisation) == 0:
+                raise ValidationError("'amortisation' must not be empty when provided.")
+            amort_dates = [e.date for e in self.amortisation]
+            if len(set(amort_dates)) != len(amort_dates):
+                raise ValidationError("'amortisation' must not contain duplicate dates.")
+            total_prin = sum((e.principal for e in self.amortisation), Decimal("0"))
+            if total_prin != self.face_value:
+                raise ValidationError(
+                    f"Amortisation principals must sum to face_value ({self.face_value}), got {total_prin}."
+                )
+
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> BondInput:
         """Construct and validate a BondInput from a parsed JSON dictionary."""
@@ -192,14 +250,6 @@ class BondInput:
             raise ValidationError(
                 "Input must provide exactly one of 'yield', 'clean_price', or 'zero_curve'."
             )
-        if quote_keys[0] == "zero_curve":
-            raise ValidationError(
-                "Stage 4 supports 'yield' and 'clean_price' inputs; 'zero_curve' is scheduled for Stage 5."
-            )
-        if "amortisation" in data and data["amortisation"] is not None:
-            raise ValidationError(
-                "Stage 4 supports only bullet bonds; 'amortisation' is scheduled for Stage 5."
-            )
 
         required = ("face_value", "coupon_rate", "frequency", "settlement_date", "maturity_date")
         missing = [k for k in required if k not in data]
@@ -210,6 +260,40 @@ class BondInput:
         coupon_rate = _parse_decimal_str(data["coupon_rate"], "coupon_rate")
         yield_rate = _parse_decimal_str(data["yield"], "yield") if "yield" in data else None
         clean_price = _parse_decimal_str(data["clean_price"], "clean_price") if "clean_price" in data else None
+
+        zero_curve: tuple[ZeroCurvePoint, ...] | None = None
+        if "zero_curve" in data:
+            raw_curve = data["zero_curve"]
+            if not isinstance(raw_curve, list):
+                raise ValidationError("'zero_curve' must be a list of {tenor_years, rate} objects.")
+            pts: list[ZeroCurvePoint] = []
+            for item in raw_curve:
+                if not isinstance(item, dict) or set(item.keys()) != {"tenor_years", "rate"}:
+                    raise ValidationError("Each zero_curve entry must have exactly 'tenor_years' and 'rate'.")
+                pts.append(
+                    ZeroCurvePoint(
+                        tenor_years=_parse_decimal_str(item["tenor_years"], "zero_curve[].tenor_years"),
+                        rate=_parse_decimal_str(item["rate"], "zero_curve[].rate"),
+                    )
+                )
+            zero_curve = tuple(pts)
+
+        amortisation: tuple[AmortisationEvent, ...] | None = None
+        if "amortisation" in data and data["amortisation"] is not None:
+            raw_amort = data["amortisation"]
+            if not isinstance(raw_amort, list):
+                raise ValidationError("'amortisation' must be a list of {date, principal} objects.")
+            events: list[AmortisationEvent] = []
+            for item in raw_amort:
+                if not isinstance(item, dict) or set(item.keys()) != {"date", "principal"}:
+                    raise ValidationError("Each amortisation entry must have exactly 'date' and 'principal'.")
+                events.append(
+                    AmortisationEvent(
+                        date=_parse_date(item["date"], "amortisation[].date"),
+                        principal=_parse_decimal_str(item["principal"], "amortisation[].principal"),
+                    )
+                )
+            amortisation = tuple(events)
 
         raw_freq = data["frequency"]
         if isinstance(raw_freq, bool) or not isinstance(raw_freq, int):
@@ -248,6 +332,8 @@ class BondInput:
             maturity_date=maturity_date,
             yield_rate=yield_rate,
             clean_price=clean_price,
+            zero_curve=zero_curve,
+            amortisation=amortisation,
             issue_date=issue_date,
             day_count=day_count,
             business_day_convention=bdc,

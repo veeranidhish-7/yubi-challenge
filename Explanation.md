@@ -1,30 +1,26 @@
-# Stage 4 Explanation
+# Stage 5 Explanation
 
 ## What Was Built
-- **YTM Solver (`src/bond_engine/solver.py`)**: Safeguarded Newton-Raphson solver using the analytical derivative $dP/dy$ with automatic bracket expansion (`[y_low, y_high]`) and bisection fallback whenever a Newton step leaves the bracket. Handles par, discount, premium, negative-yield, zero-coupon, and mid-period bonds.
-- **Risk Metrics (`src/bond_engine/pricing.py`, `src/bond_engine/models.py`)**:
-  - **Macaulay duration**: $\frac{\sum t_i \cdot PV_i}{P_{\text{dirty}}}$
-  - **Modified duration**: $\frac{D_{\text{Mac}}}{1 + y/m}$ for `PERIODIC` compounding ($D_{\text{Mac}}$ for `CONTINUOUS`).
-  - **Convexity**: $\frac{\sum t_i (t_i + 1/m) PV_i}{P_{\text{dirty}}(1 + y/m)^2}$ for `PERIODIC` ($\frac{\sum t_i^2 PV_i}{P_{\text{dirty}}}$ for `CONTINUOUS`).
-  - **DV01**: Positive central difference $(P(y - 1\text{bp}) - P(y + 1\text{bp})) / 2$ per Section 11.
-- **CLI & Input (`src/bond_engine/models.py`, `src/bond_engine/cli.py`)**: `price` now accepts `clean_price` (solving and outputting `yield`) as well as `yield`.
+- **Zero Curve (`src/bond_engine/curve.py`)**: Evaluates zero rates at `ACT/365F` time from `settlement_date` using **linear interpolation on zero rates** between curve points and **flat extrapolation** outside the min/max tenors (per Section 11). Supports `PERIODIC` and `CONTINUOUS` compounding, with parallel-shift (`±1bp`) DV01, effective modified duration, and convexity.
+- **Amortising Bonds (`src/bond_engine/models.py`, `src/bond_engine/pricing.py`)**: Supports `amortisation` schedules (`[{date, principal}]`), verifying every date is a coupon date and principals sum to `face_value`. Coupons and accrued interest accrue strictly on **outstanding principal** after prior repayments.
+- **Bootstrapping (`src/bond_engine/bootstrap.py`, `src/bond_engine/cli.py`)**: Implements `bootstrap` CLI subcommand (`bootstrap_zero_curve`), sorting unique-maturity instruments shortest-first and solving each maturity's zero rate sequentially so the resulting curve reprices every input bond to `< 1e-10`.
 
 ## Test Results
-- **In Docker (`make docker-test`)**: **80 passed** (see real output below).
-- **Section 5 known answers**: `8%, 3 years, yield 9%` -> Macaulay duration `2.780316` (`~2.780`), modified duration `2.550748` (`~2.551`).
-- **YTM known answers**: `974.687053 -> 0.090000`, `1000.000000 -> 0.080000`, `1026.243172 -> 0.070000`, `826.446281` (zero-coupon) `-> 0.100000`, plus negative-yield solve.
-- **Property test (Hypothesis)**: `Price -> yield -> price` round-trip recovers `y` within `1e-11` and `clean_price` within `1e-10` across `PERIODIC` and `CONTINUOUS` compounding.
-- **QuantLib cross-check**: Macaulay duration (`< 1e-8`), modified duration (`< 1e-8`), convexity (`< 1e-6`), and `bondYield` (`< 1e-8`) all match QuantLib.
+- **In Docker (`make docker-test`)**: **90 passed** (see real output below).
+- **Zero curve**: Verified linear interpolation (`2.0y` midpoint -> `0.05`) and flat extrapolation (`0.5y -> 0.04`, `5.0y -> 0.06`).
+- **Amortising bonds**: Verified par amortising bond (`500` at Y1, `500` at Y2, `10%` coupon -> cash flows `600.00`, `550.00`, price `1000.00`), mid-period accrued interest on remaining principal (`600 * 10% * 0.5 = 30`), and rejection of non-coupon amortisation dates or mismatched principal sums.
+- **Bootstrapping**: Verified unsorted input instruments are sorted shortest-first and the bootstrapped curve reproduces every instrument's `clean_price` within `1e-10`, plus CLI `bootstrap` subcommand and duplicate-maturity rejection.
 
 ## What Is Still Unverified
-- Stages 5–7: zero curves, interpolation, bootstrapping, amortising bonds, 1000-bond QuantLib cross-check, `batch`, `elasticity`, and benchmarks.
+- Stages 6–7: `batch` pricing, `elasticity` log-log regression with uncertainty, 1000-bond QuantLib cross-check, benchmarks, and final `SUBMISSION.md`.
 
 ## Plain-Language Explanation & Worked Example
-- **Duration** measures how sensitive a bond's price is to interest-rate changes (roughly the weighted-average time until you receive your cash flows). **Convexity** captures the curvature of the price-yield curve (why prices rise faster when yields fall than they drop when yields rise). **DV01** is the exact dollar price change for a 1-basis-point (`0.01%`) drop in yield.
-- **YTM Solver**: When you give a market `clean_price` instead of a yield, the engine finds the exact yield `y` whose discounted cash flows match `clean_price + accrued_interest`, using Newton-Raphson for fast convergence and bisection as a safety net so it never diverges.
+- **Zero Curve**: Instead of discounting all cash flows with a single yield, a zero curve assigns a different interest rate to each maturity (e.g., 1-year rate `5%`, 3-year rate `7%`) and draws straight lines between them (flat outside the endpoints).
+- **Bootstrapping**: Starting from the shortest bond and moving outward, we solve for each maturity's zero rate one by one so that every bond's discounted cash flows match its market price.
+- **Amortising Bond**: Instead of repaying all principal at maturity, principal is paid back in scheduled chunks; each coupon is calculated only on the principal still outstanding.
 
-### Worked Example (`data/sample_bond.json`: Face 1000, 8%, 3 years, yield 9%)
-- Present values: $PV_1 = 73.394495$, $PV_2 = 67.334399$, $PV_3 = 833.958158$, total $P = 974.687053$.
-- **Macaulay duration**: $(1 \cdot 73.394495 + 2 \cdot 67.334399 + 3 \cdot 833.958158) / 974.687053 = \mathbf{2.780316}$ years.
-- **Modified duration**: $2.780316 / 1.09 = \mathbf{2.550748}$.
-- **DV01**: $(P(0.0899) - P(0.0901)) / 2 = \mathbf{0.248618}$ (for a 1bp yield move on 1000 face).
+### Worked Example (Amortising Bond)
+- **Inputs**: `face_value = "1000"`, `coupon_rate = "0.10"`, `frequency = 1`, 2 years (`2026-01-01` to `2028-01-01`), `amortisation = [{"date": "2027-01-01", "principal": "500"}, {"date": "2028-01-01", "principal": "500"}]`, `yield = "0.10"`.
+- **Year 1 (`2027-01-01`)**: Outstanding = `1000` -> coupon = `100`, principal = `500`, total CF = **`600.000000`**.
+- **Year 2 (`2028-01-01`)**: Outstanding = `500` -> coupon = `50`, principal = `500`, total CF = **`550.000000`**.
+- **Price at `10%` yield**: $600 / 1.10 + 550 / 1.10^2 = 545.454545 + 454.545455 = \mathbf{1000.000000}$.

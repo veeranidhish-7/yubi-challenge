@@ -28,7 +28,7 @@ def test_cli_bad_input_returns_nonzero(tmp_path: Path) -> None:
 
 
 def test_cli_unimplemented_subcommands_return_nonzero() -> None:
-    for cmd in ("batch", "bootstrap", "elasticity"):
+    for cmd in ("batch", "elasticity"):
         assert run_cli([cmd]) == 2
 
 

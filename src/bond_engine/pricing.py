@@ -1,10 +1,11 @@
-"""Fixed-coupon and zero-coupon bond pricing, risk metrics, and YTM solving (Stage 4)."""
+"""Fixed-coupon, zero-coupon, and amortising bond pricing with yield or zero curve (Stage 5)."""
 
 from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal, localcontext
 
+from bond_engine.curve import ZeroCurve
 from bond_engine.day_count import year_fraction
 from bond_engine.models import BondInput, CashFlowRow, PricingResult, ValidationError
 from bond_engine.schedule import SchedulePeriod, generate_schedule, is_month_end, subtract_months
@@ -76,6 +77,26 @@ def _build_cash_flow_plan(
         plan.append((future_periods[0].payment_date, bond.face_value, t_years, t_years))
         return accrued, plan
 
+    # Validate amortisation dates against schedule coupon dates (accrual_end).
+    amort_map: dict[date, Decimal] = {}
+    if bond.amortisation is not None:
+        coupon_dates = {p.accrual_end for p in schedule}
+        for event in bond.amortisation:
+            if event.date not in coupon_dates:
+                raise ValidationError(
+                    f"Amortisation date {event.date} is not a coupon date in the bond schedule."
+                )
+            amort_map[event.date] = event.principal
+
+    # Compute outstanding principal at start of future_periods[0] after any past amortisations.
+    outstanding = bond.face_value
+    for p in schedule:
+        if p.payment_date <= bond.settlement_date:
+            outstanding -= amort_map.get(p.accrual_end, Decimal("0"))
+
+    if outstanding <= Decimal("0"):
+        raise ValidationError("Remaining principal after settlement_date must be > 0.")
+
     current = future_periods[0]
     ref_s0, ref_e0 = _reference_period(current, bond.frequency, bond.maturity_date)
 
@@ -91,7 +112,7 @@ def _build_cash_flow_plan(
             ref_s0,
             ref_e0,
         )
-        accrued = bond.face_value * bond.coupon_rate * full_dcf
+        accrued = outstanding * bond.coupon_rate * full_dcf
         w = Decimal("0")
     else:
         accrued_dcf = year_fraction(
@@ -102,7 +123,7 @@ def _build_cash_flow_plan(
             ref_s0,
             ref_e0,
         )
-        accrued = bond.face_value * bond.coupon_rate * accrued_dcf
+        accrued = outstanding * bond.coupon_rate * accrued_dcf
 
         total_dcf = year_fraction(
             ref_s0,
@@ -135,8 +156,14 @@ def _build_cash_flow_plan(
             ref_s,
             ref_e,
         )
-        coupon_amount = bond.face_value * bond.coupon_rate * period_dcf
-        amount = coupon_amount + (bond.face_value if idx == n_periods - 1 else Decimal("0"))
+        coupon_amount = outstanding * bond.coupon_rate * period_dcf
+        if bond.amortisation is not None:
+            principal_amount = amort_map.get(period.accrual_end, Decimal("0"))
+        else:
+            principal_amount = bond.face_value if idx == n_periods - 1 else Decimal("0")
+
+        amount = coupon_amount + principal_amount
+        outstanding -= principal_amount
         t_years = (w + Decimal(idx)) / freq_dec
         plan.append((period.payment_date, amount, period_dcf, t_years))
 
@@ -226,7 +253,6 @@ def _evaluate_at_yield(
         modified_dur = macaulay_dur
         convexity = weighted_conv / dirty_price_raw
 
-    # DV01 = (P(y - 1bp) - P(y + 1bp)) / 2 (Section 11)
     y_down = y - ONE_BP
     y_up = y + ONE_BP
     if m is not None and y_down <= -m:
@@ -253,6 +279,60 @@ def _evaluate_at_yield(
     )
 
 
+def _evaluate_on_zero_curve(
+    bond: BondInput,
+    accrued: Decimal,
+    plan: list[tuple[date, Decimal, Decimal, Decimal]],
+    curve: ZeroCurve,
+) -> PricingResult:
+    """Compute PricingResult by discounting each cash flow on a ZeroCurve (ACT/365F from settlement)."""
+    rows: list[CashFlowRow] = []
+    dirty_price_raw = Decimal("0")
+    weighted_t = Decimal("0")
+    dirty_down = Decimal("0")
+    dirty_up = Decimal("0")
+
+    for pay_date, amount, period_dcf, _ in plan:
+        t_act = year_fraction(bond.settlement_date, pay_date, "ACT/365F")
+        df = curve.discount_factor_at_time(t_act)
+        pv = amount * df
+        dirty_price_raw += pv
+        weighted_t += t_act * pv
+        dirty_down += amount * curve.discount_factor_at_time(t_act, rate_shift=-ONE_BP)
+        dirty_up += amount * curve.discount_factor_at_time(t_act, rate_shift=ONE_BP)
+        rows.append(
+            CashFlowRow(
+                date=pay_date,
+                amount=amount,
+                day_count_fraction=period_dcf,
+                discount_factor=df,
+                present_value=pv,
+            )
+        )
+
+    clean_price_raw = dirty_price_raw - accrued
+    macaulay_dur = weighted_t / dirty_price_raw
+    dv01 = (dirty_down - dirty_up) / Decimal("2")
+    modified_dur = (dirty_down - dirty_up) / (Decimal("2") * dirty_price_raw * ONE_BP)
+    convexity = (dirty_down + dirty_up - Decimal("2") * dirty_price_raw) / (
+        dirty_price_raw * ONE_BP * ONE_BP
+    )
+
+    return PricingResult(
+        clean_price=clean_price_raw,
+        dirty_price=dirty_price_raw,
+        accrued_interest=accrued,
+        macaulay_duration=macaulay_dur,
+        modified_duration=modified_dur,
+        convexity=convexity,
+        dv01=dv01,
+        compounding=bond.compounding,
+        compounding_frequency=bond.compounding_frequency,
+        cash_flows=tuple(rows),
+        solved_yield=None,
+    )
+
+
 def price_bond_from_yield(bond: BondInput) -> PricingResult:
     """Price a bond given bond.yield_rate (raises ValidationError if yield_rate is None)."""
     if bond.yield_rate is None:
@@ -264,12 +344,20 @@ def price_bond_from_yield(bond: BondInput) -> PricingResult:
 
 
 def price_bond(bond: BondInput) -> PricingResult:
-    """Price a bond from either yield_rate or clean_price (solving YTM when clean_price is given)."""
+    """Price a bond from yield, clean_price (YTM solve), or zero_curve."""
     with localcontext() as ctx:
         ctx.prec = 28
         accrued, plan = _build_cash_flow_plan(bond)
         if bond.yield_rate is not None:
             return _evaluate_at_yield(bond, accrued, plan, bond.yield_rate, solved_yield=None)
+
+        if bond.zero_curve is not None:
+            curve = ZeroCurve(
+                points=bond.zero_curve,
+                compounding=bond.compounding,
+                compounding_frequency=bond.compounding_frequency,
+            )
+            return _evaluate_on_zero_curve(bond, accrued, plan, curve)
 
         assert bond.clean_price is not None
         target_dirty = bond.clean_price + accrued
