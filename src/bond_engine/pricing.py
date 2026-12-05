@@ -68,9 +68,7 @@ def price_bond_from_yield(bond: BondInput) -> PricingResult:
                 rem = year_fraction(
                     bond.settlement_date, first_p.accrual_end, "ACT/ACT_ICMA", notional_freq, ref_s, ref_e
                 )
-                tot = year_fraction(
-                    first_p.accrual_start, first_p.accrual_end, "ACT/ACT_ICMA", notional_freq, ref_s, ref_e
-                )
+                tot = year_fraction(ref_s, ref_e, "ACT/ACT_ICMA", notional_freq, ref_s, ref_e)
                 t_years = (rem / tot + Decimal(len(notional_sched) - 1)) / Decimal(notional_freq)
             else:
                 t_years = year_fraction(bond.settlement_date, bond.maturity_date, bond.day_count)
@@ -91,7 +89,7 @@ def price_bond_from_yield(bond: BondInput) -> PricingResult:
             current = future_periods[0]
             ref_s0, ref_e0 = _reference_period(current, bond.frequency, bond.maturity_date)
 
-            if bond.settlement_date <= current.accrual_start:
+            if bond.settlement_date <= current.accrual_start and not current.is_stub:
                 accrued = Decimal("0")
                 w = Decimal("1")
             elif bond.settlement_date >= current.accrual_end:
@@ -118,8 +116,8 @@ def price_bond_from_yield(bond: BondInput) -> PricingResult:
                 accrued = bond.face_value * bond.coupon_rate * accrued_dcf
 
                 total_dcf = year_fraction(
-                    current.accrual_start,
-                    current.accrual_end,
+                    ref_s0,
+                    ref_e0,
                     bond.day_count,
                     bond.frequency,
                     ref_s0,

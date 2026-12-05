@@ -138,11 +138,11 @@ def test_quantlib_crosscheck_accrued_and_prices(
     ql_accrued = Decimal(str(ql_bond.accruedAmount(ql_settle))) * (face / Decimal("100"))
     assert abs(res.accrued_interest - ql_accrued) < Decimal("1e-8")
 
-    # For regular periods with ACT/ACT_ICMA (or 30/360_BOND_BASIS without EOM Feb-28/31),
-    # Section 11's "fraction of current period remaining + whole periods" matches QuantLib's yield discounting.
-    # For ACT/365F, ACT/360, EOM 30/360, or stub periods, QuantLib discounts using cumulative
+    # For ACT/ACT_ICMA (including short stubs) and non-EOM 30/360_BOND_BASIS regular periods,
+    # Section 11's "fraction of current period remaining + whole periods" matches QuantLib.
+    # For ACT/365F, ACT/360, EOM 30/360, or non-ICMA stubs, QuantLib discounts using cumulative
     # day-count yearFraction(settle, cf_date) rather than (remaining/total + idx)/freq.
-    if not has_stub and (dc == "ACT/ACT_ICMA" or (dc == "30/360_BOND_BASIS" and not is_month_end(maturity))):
+    if dc == "ACT/ACT_ICMA" or (not has_stub and dc == "30/360_BOND_BASIS" and not is_month_end(maturity)):
         ql_clean = Decimal(
             str(ql_bond.cleanPrice(float(y), ql_dc, ql.Compounded, ql_freq_map[freq], ql_settle))
         ) * (face / Decimal("100"))
@@ -151,3 +151,57 @@ def test_quantlib_crosscheck_accrued_and_prices(
         ) * (face / Decimal("100"))
         assert abs(res.clean_price - ql_clean) < Decimal("1e-8")
         assert abs(res.dirty_price - ql_dirty) < Decimal("1e-8")
+
+
+def test_zero_coupon_act_act_icma_mid_year_settlement() -> None:
+    # 2026-04-10 to 2028-01-01 with notional annual period (2026-01-01 to 2027-01-01):
+    # remaining days in 2026 = 266, ref days = 365 -> t_years = 1 + 266/365
+    zcb = BondInput(
+        face_value=Decimal("1000"),
+        coupon_rate=Decimal("0"),
+        frequency=0,
+        settlement_date=date(2026, 4, 10),
+        maturity_date=date(2028, 1, 1),
+        yield_rate=Decimal("0.10"),
+        day_count="ACT/ACT_ICMA",
+        compounding="PERIODIC",
+        compounding_frequency=1,
+    )
+    res = price_bond_from_yield(zcb)
+    expected_t = Decimal("1") + Decimal("266") / Decimal("365")
+    assert abs(res.cash_flows[0].day_count_fraction - expected_t) < Decimal("1e-12")
+    expected_price = Decimal("1000") * (Decimal("1.10") ** (-expected_t))
+    assert abs(res.clean_price - expected_price) < Decimal("1e-12")
+
+
+def test_act_act_icma_validation_errors() -> None:
+    with pytest.raises(ValidationError, match="positive coupon frequency"):
+        year_fraction(date(2026, 1, 1), date(2026, 7, 1), "ACT/ACT_ICMA", frequency=0)
+    with pytest.raises(ValidationError, match="reference period"):
+        year_fraction(
+            date(2026, 1, 1),
+            date(2026, 7, 1),
+            "ACT/ACT_ICMA",
+            frequency=2,
+            ref_start=date(2026, 7, 1),
+            ref_end=date(2026, 1, 1),
+        )
+
+
+def test_settlement_between_accrual_end_and_rolled_payment_date() -> None:
+    # 2027-01-02 is Saturday -> FOLLOWING rolls payment_date to Monday 2027-01-04.
+    # Settling on Sunday 2027-01-03 means the 2027-01-02 period is fully accrued (w=0).
+    bond = BondInput(
+        face_value=Decimal("1000"),
+        coupon_rate=Decimal("0.08"),
+        frequency=1,
+        issue_date=date(2026, 1, 2),
+        settlement_date=date(2027, 1, 3),
+        maturity_date=date(2028, 1, 2),
+        yield_rate=Decimal("0.08"),
+        day_count="ACT/365F",
+        business_day_convention="FOLLOWING",
+    )
+    res = price_bond_from_yield(bond)
+    assert res.accrued_interest == Decimal("80")
+    assert res.dirty_price == res.clean_price + res.accrued_interest
