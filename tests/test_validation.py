@@ -93,8 +93,13 @@ def test_exactly_one_quote_field_required() -> None:
     with pytest.raises(ValidationError, match="exactly one"):
         BondInput.from_dict(payload)
 
+    payload["clean_price"] = None
+    with pytest.raises(ValidationError, match="exactly one"):
+        BondInput.from_dict(payload)
+
     del payload["yield"]
-    with pytest.raises(ValidationError, match="Stage 1 supports only 'yield'"):
+    payload["clean_price"] = "1000"
+    with pytest.raises(ValidationError, match="supports only 'yield'"):
         BondInput.from_dict(payload)
 
 

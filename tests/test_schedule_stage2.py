@@ -138,3 +138,113 @@ def test_schedule_invariants_property(
         if i > 0:
             assert sched[i - 1].accrual_end == p.accrual_start
             assert p.is_stub is False
+
+
+def test_continuous_compounding_coupon_and_zero_coupon() -> None:
+    # Zero coupon, 2 years, 10% continuous -> 1000 * exp(-0.2) = 818.730753
+    zcb = BondInput(
+        face_value=Decimal("1000"),
+        coupon_rate=Decimal("0"),
+        frequency=0,
+        settlement_date=date(2026, 1, 1),
+        maturity_date=date(2028, 1, 1),
+        yield_rate=Decimal("0.10"),
+        compounding="CONTINUOUS",
+    )
+    res_zcb = price_bond_from_yield(zcb)
+    assert f"{res_zcb.clean_price:.6f}" == "818.730753"
+
+    # Annual 8% coupon, 2 years, 10% continuous
+    bond = BondInput(
+        face_value=Decimal("1000"),
+        coupon_rate=Decimal("0.08"),
+        frequency=1,
+        settlement_date=date(2026, 1, 1),
+        maturity_date=date(2028, 1, 1),
+        yield_rate=Decimal("0.10"),
+        compounding="CONTINUOUS",
+    )
+    res = price_bond_from_yield(bond)
+    # 80*exp(-0.1) + 1080*exp(-0.2) = 72.386993 + 884.229213 = 956.616207
+    assert f"{res.clean_price:.6f}" == "956.616207"
+
+
+def test_compounding_frequency_different_from_coupon_frequency() -> None:
+    # Annual 8% coupon, 2 years, 8% yield compounded semiannually (m=2)
+    bond = BondInput(
+        face_value=Decimal("1000"),
+        coupon_rate=Decimal("0.08"),
+        frequency=1,
+        settlement_date=date(2026, 1, 1),
+        maturity_date=date(2028, 1, 1),
+        yield_rate=Decimal("0.08"),
+        compounding="PERIODIC",
+        compounding_frequency=2,
+    )
+    res = price_bond_from_yield(bond)
+    # 80/(1.04^2) + 1080/(1.04^4) = 73.964497 + 923.188526 = 997.153023
+    assert f"{res.clean_price:.6f}" == "997.153023"
+
+
+def test_quantlib_crosscheck_regular_fixed_coupon_bonds() -> None:
+    import QuantLib as ql
+
+    cases = [
+        (Decimal("1000"), Decimal("0.08"), 1, 3, Decimal("0.09")),
+        (Decimal("1000"), Decimal("0.06"), 2, 5, Decimal("0.075")),
+        (Decimal("5000"), Decimal("0.045"), 4, 4, Decimal("0.05")),
+    ]
+    ql_freq_map = {1: ql.Annual, 2: ql.Semiannual, 4: ql.Quarterly}
+    max_diff = Decimal("0")
+
+    for face, coupon, freq, years, y in cases:
+        bond = BondInput(
+            face_value=face,
+            coupon_rate=coupon,
+            frequency=freq,
+            issue_date=date(2026, 1, 1),
+            settlement_date=date(2026, 1, 1),
+            maturity_date=date(2026 + years, 1, 1),
+            yield_rate=y,
+            day_count="30/360_BOND_BASIS",
+            business_day_convention="UNADJUSTED",
+            compounding="PERIODIC",
+            compounding_frequency=freq,
+        )
+        our_price = price_bond_from_yield(bond).clean_price
+
+        ql_settle = ql.Date(1, 1, 2026)
+        ql_mat = ql.Date(1, 1, 2026 + years)
+        ql.Settings.instance().evaluationDate = ql_settle
+        schedule = ql.Schedule(
+            ql_settle,
+            ql_mat,
+            ql.Period(ql_freq_map[freq]),
+            ql.NullCalendar(),
+            ql.Unadjusted,
+            ql.Unadjusted,
+            ql.DateGeneration.Backward,
+            False,
+        )
+        ql_bond = ql.FixedRateBond(
+            0,
+            float(face),
+            schedule,
+            [float(coupon)],
+            ql.Thirty360(ql.Thirty360.BondBasis),
+        )
+        ql_price = Decimal(
+            str(
+                ql_bond.cleanPrice(
+                    float(y),
+                    ql.Thirty360(ql.Thirty360.BondBasis),
+                    ql.Compounded,
+                    ql_freq_map[freq],
+                )
+            )
+        ) * (face / Decimal("100"))
+        diff = abs(our_price - ql_price)
+        max_diff = max(max_diff, diff)
+        assert diff < Decimal("1e-8"), f"Diff {diff} too large for {bond}"
+
+    assert max_diff < Decimal("1e-8")

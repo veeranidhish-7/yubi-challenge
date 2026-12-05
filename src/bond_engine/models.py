@@ -178,18 +178,18 @@ class BondInput:
         if unknown:
             raise ValidationError(f"Unknown input field(s): {', '.join(unknown)}.")
 
-        quote_keys = [k for k in ("yield", "clean_price", "zero_curve") if k in data and data[k] is not None]
+        quote_keys = [k for k in ("yield", "clean_price", "zero_curve") if k in data]
         if len(quote_keys) != 1:
             raise ValidationError(
                 "Input must provide exactly one of 'yield', 'clean_price', or 'zero_curve'."
             )
         if quote_keys[0] != "yield":
             raise ValidationError(
-                f"Stage 1 supports only 'yield' input; '{quote_keys[0]}' is not supported yet."
+                f"Stage 1-2 supports only 'yield' input; '{quote_keys[0]}' is not supported yet."
             )
         if "amortisation" in data and data["amortisation"] is not None:
             raise ValidationError(
-                "Stage 1 supports only bullet bonds; 'amortisation' is not supported yet."
+                "Stage 1-2 supports only bullet bonds; 'amortisation' is not supported yet."
             )
 
         required = ("face_value", "coupon_rate", "frequency", "settlement_date", "maturity_date", "yield")
@@ -216,7 +216,7 @@ class BondInput:
         raw_holidays = data.get("holidays", [])
         if not isinstance(raw_holidays, list):
             raise ValidationError("'holidays' must be a list of ISO date strings.")
-        holidays = tuple(sorted(_parse_date(h, "holidays[]") for h in raw_holidays))
+        holidays = tuple(sorted({_parse_date(h, "holidays[]") for h in raw_holidays}))
 
         day_count = data.get("day_count", "30/360_BOND_BASIS")
         if not isinstance(day_count, str):

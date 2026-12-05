@@ -30,3 +30,16 @@ def test_cli_bad_input_returns_nonzero(tmp_path: Path) -> None:
 def test_cli_unimplemented_subcommands_return_nonzero() -> None:
     for cmd in ("batch", "bootstrap", "elasticity"):
         assert run_cli([cmd]) == 2
+
+
+def test_cli_stdin_to_stdout(monkeypatch: object, capsys: object) -> None:
+    import io
+    from pathlib import Path
+
+    sample = Path(__file__).resolve().parent.parent / "data" / "sample_bond.json"
+    monkeypatch.setattr("sys.stdin", io.StringIO(sample.read_text(encoding="utf-8")))  # type: ignore[attr-defined]
+    code = run_cli(["price"])
+    assert code == 0
+    captured = capsys.readouterr()  # type: ignore[attr-defined]
+    data = json.loads(captured.out)
+    assert data["clean_price"] == "974.687053"

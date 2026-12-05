@@ -46,9 +46,7 @@ def price_bond_from_yield(bond: BondInput) -> PricingResult:
         business_day_convention=bond.business_day_convention,
         holidays=bond.holidays,
     )
-    future_periods = [
-        p for p in schedule if p.accrual_end > bond.settlement_date and p.payment_date > bond.settlement_date
-    ]
+    future_periods = [p for p in schedule if p.payment_date > bond.settlement_date]
     if not future_periods:
         raise ValidationError("No future cash flows remain after settlement_date.")
 
