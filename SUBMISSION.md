@@ -1,9 +1,9 @@
 # Problem 1: High-Precision Bond Pricing Engine
 
-- **Candidate Name**: [PLACEHOLDER: Full Name]
-- **College & Roll Number**: [PLACEHOLDER: College Name, Roll Number]
-- **Repository Link**: [PLACEHOLDER: Git Repo URL]
-- **Commit Hash**: [PLACEHOLDER: Final Commit Hash]
+- **Candidate Name**: Gondimalla Veera Nidhish
+- **College & Roll Number**: VIT-AP University | 23BCE7421
+- **Repository Link**: https://github.com/veeranidhish-7/yubi-challenge
+- **Commit Hash**: `cdce16cebe6d6612a282f1ca3fbf1f1524a69f10`
 
 ## Problem Definition
 Fixed-income pricing requires exact monetary arithmetic, unambiguous date-schedule conventions, and deterministic behaviour across serial and parallel runs. Binary floating-point (`float64`) introduces representation drift, while underspecified stub, end-of-month (EOM), and day-count rules cause silent valuation mismatches. The goal is a reproducible CLI engine supporting bullet, zero-coupon, and amortising bonds; yield, clean-price (YTM), and zero-curve valuation; risk sensitivities; curve bootstrapping; and separate log-log demand elasticity estimation.
