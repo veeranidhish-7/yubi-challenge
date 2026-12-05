@@ -261,3 +261,75 @@ def test_quantlib_crosscheck_duration_convexity_and_ytm() -> None:
     solved_res = price_bond(bond_solve)
     assert solved_res.solved_yield is not None
     assert abs(solved_res.solved_yield - ql_ytm) < Decimal("1e-8")
+
+
+def test_dv01_matches_central_difference_definition() -> None:
+    base = BondInput(
+        face_value=Decimal("1000"),
+        coupon_rate=Decimal("0.07"),
+        frequency=2,
+        issue_date=date(2026, 1, 1),
+        settlement_date=date(2026, 4, 10),
+        maturity_date=date(2031, 1, 1),
+        yield_rate=Decimal("0.065"),
+        day_count="ACT/ACT_ICMA",
+    )
+    down = BondInput(
+        face_value=Decimal("1000"),
+        coupon_rate=Decimal("0.07"),
+        frequency=2,
+        issue_date=date(2026, 1, 1),
+        settlement_date=date(2026, 4, 10),
+        maturity_date=date(2031, 1, 1),
+        yield_rate=Decimal("0.0649"),
+        day_count="ACT/ACT_ICMA",
+    )
+    up = BondInput(
+        face_value=Decimal("1000"),
+        coupon_rate=Decimal("0.07"),
+        frequency=2,
+        issue_date=date(2026, 1, 1),
+        settlement_date=date(2026, 4, 10),
+        maturity_date=date(2031, 1, 1),
+        yield_rate=Decimal("0.0651"),
+        day_count="ACT/ACT_ICMA",
+    )
+    res = price_bond(base)
+    expected_dv01 = (price_bond(down).dirty_price - price_bond(up).dirty_price) / Decimal("2")
+    assert abs(res.dv01 - expected_dv01) < Decimal("1e-20")
+
+
+def test_solver_bisection_fallback_and_validation() -> None:
+    from bond_engine.solver import solve_ytm
+
+    # Extreme low clean_price (deep discount) forces Newton overshoot / bracket expansion
+    deep_discount = BondInput(
+        face_value=Decimal("1000"),
+        coupon_rate=Decimal("0.05"),
+        frequency=1,
+        settlement_date=date(2026, 1, 1),
+        maturity_date=date(2036, 1, 1),
+        clean_price=Decimal("10.00"),
+    )
+    res = price_bond(deep_discount)
+    assert res.solved_yield is not None
+    assert abs(res.clean_price - Decimal("10.00")) < Decimal("1e-10")
+
+    # Artificial zero-derivative function forces bisection fallback on every step
+    root = solve_ytm(
+        price_and_deriv_fn=lambda x: (Decimal("10") - x, Decimal("0")),
+        target_dirty_price=Decimal("7.5"),
+        compounding="CONTINUOUS",
+        compounding_frequency=None,
+        initial_guess=Decimal("0.1"),
+    )
+    assert abs(root - Decimal("2.5")) < Decimal("1e-12")
+
+    with pytest.raises(ValidationError, match="> 0"):
+        solve_ytm(
+            price_and_deriv_fn=lambda x: (Decimal("10") - x, Decimal("-1")),
+            target_dirty_price=Decimal("0"),
+            compounding="CONTINUOUS",
+            compounding_frequency=None,
+            initial_guess=Decimal("0.1"),
+        )
