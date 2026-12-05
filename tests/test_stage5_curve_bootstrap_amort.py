@@ -185,3 +185,109 @@ def test_cli_bootstrap_subcommand(tmp_path: Path) -> None:
     data = json.loads(out_file.read_text(encoding="utf-8"))
     assert data["compounding"] == "CONTINUOUS"
     assert len(data["zero_curve"]) == 3
+
+
+def test_bootstrap_periodic_with_zero_coupon_and_determinism() -> None:
+    payload = {
+        "settlement_date": "2026-01-01",
+        "compounding": "PERIODIC",
+        "compounding_frequency": 2,
+        "instruments": [
+            {
+                "maturity_date": "2026-07-01",
+                "face_value": "1000",
+                "coupon_rate": "0",
+                "frequency": 0,
+                "day_count": "ACT/365F",
+                "clean_price": "980.00",
+            },
+            {
+                "maturity_date": "2027-01-01",
+                "face_value": "1000",
+                "coupon_rate": "0.045",
+                "frequency": 2,
+                "day_count": "ACT/365F",
+                "clean_price": "998.00",
+            },
+        ],
+    }
+    settle, comp, comp_freq, instruments = parse_bootstrap_input(payload)
+    b1 = bootstrap_zero_curve(settle, comp, comp_freq, instruments)
+    b2 = bootstrap_zero_curve(settle, comp, comp_freq, instruments)
+    assert json.dumps(b1.to_dict(), sort_keys=True) == json.dumps(b2.to_dict(), sort_keys=True)
+
+    for inst in instruments:
+        repriced = price_bond(
+            BondInput(
+                face_value=inst.face_value,
+                coupon_rate=inst.coupon_rate,
+                frequency=inst.frequency,
+                settlement_date=settle,
+                maturity_date=inst.maturity_date,
+                day_count=inst.day_count,
+                compounding=comp,
+                compounding_frequency=comp_freq,
+                zero_curve=b1.zero_curve,
+            )
+        )
+        assert inst.clean_price is not None
+        assert abs(repriced.clean_price - inst.clean_price) < Decimal("1e-10")
+
+
+def test_amortising_bond_ytm_solve_and_zero_curve_pricing() -> None:
+    amort = (
+        AmortisationEvent(date(2027, 1, 1), Decimal("500")),
+        AmortisationEvent(date(2028, 1, 1), Decimal("500")),
+    )
+    bond_p = BondInput(
+        face_value=Decimal("1000"),
+        coupon_rate=Decimal("0.10"),
+        frequency=1,
+        issue_date=date(2026, 1, 1),
+        settlement_date=date(2026, 1, 1),
+        maturity_date=date(2028, 1, 1),
+        clean_price=Decimal("1000.00"),
+        amortisation=amort,
+    )
+    res_ytm = price_bond(bond_p)
+    assert res_ytm.solved_yield is not None
+    assert abs(res_ytm.solved_yield - Decimal("0.10")) < Decimal("1e-10")
+
+    bond_zc = BondInput(
+        face_value=Decimal("1000"),
+        coupon_rate=Decimal("0.10"),
+        frequency=1,
+        issue_date=date(2026, 1, 1),
+        settlement_date=date(2026, 1, 1),
+        maturity_date=date(2028, 1, 1),
+        zero_curve=(
+            ZeroCurvePoint(Decimal("1.0"), Decimal("0.08")),
+            ZeroCurvePoint(Decimal("2.0"), Decimal("0.09")),
+        ),
+        amortisation=amort,
+    )
+    res_zc = price_bond(bond_zc)
+    assert res_zc.clean_price > Decimal("1000")
+
+
+def test_zero_curve_and_amortisation_validation_errors() -> None:
+    with pytest.raises(ValidationError, match="tenor_years"):
+        ZeroCurvePoint(Decimal("0"), Decimal("0.05"))
+    with pytest.raises(ValidationError, match="Duplicate"):
+        ZeroCurve(
+            points=(
+                ZeroCurvePoint(Decimal("1"), Decimal("0.04")),
+                ZeroCurvePoint(Decimal("1"), Decimal("0.05")),
+            )
+        )
+    with pytest.raises(ValidationError, match="zero-coupon"):
+        BondInput(
+            face_value=Decimal("1000"),
+            coupon_rate=Decimal("0"),
+            frequency=0,
+            settlement_date=date(2026, 1, 1),
+            maturity_date=date(2028, 1, 1),
+            yield_rate=Decimal("0.05"),
+            compounding_frequency=1,
+            amortisation=(AmortisationEvent(date(2028, 1, 1), Decimal("1000")),),
+        )

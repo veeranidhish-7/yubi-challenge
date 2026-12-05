@@ -292,13 +292,18 @@ def _evaluate_on_zero_curve(
     dirty_down = Decimal("0")
     dirty_up = Decimal("0")
 
+    m = Decimal(curve.compounding_frequency) if curve.compounding == "PERIODIC" and curve.compounding_frequency else None
+    min_rate = min(p.rate for p in curve.points)
+    can_shift_down = not (m is not None and min_rate - ONE_BP <= -m)
+
     for pay_date, amount, period_dcf, _ in plan:
         t_act = year_fraction(bond.settlement_date, pay_date, "ACT/365F")
         df = curve.discount_factor_at_time(t_act)
         pv = amount * df
         dirty_price_raw += pv
         weighted_t += t_act * pv
-        dirty_down += amount * curve.discount_factor_at_time(t_act, rate_shift=-ONE_BP)
+        if can_shift_down:
+            dirty_down += amount * curve.discount_factor_at_time(t_act, rate_shift=-ONE_BP)
         dirty_up += amount * curve.discount_factor_at_time(t_act, rate_shift=ONE_BP)
         rows.append(
             CashFlowRow(
@@ -312,11 +317,17 @@ def _evaluate_on_zero_curve(
 
     clean_price_raw = dirty_price_raw - accrued
     macaulay_dur = weighted_t / dirty_price_raw
-    dv01 = (dirty_down - dirty_up) / Decimal("2")
-    modified_dur = (dirty_down - dirty_up) / (Decimal("2") * dirty_price_raw * ONE_BP)
-    convexity = (dirty_down + dirty_up - Decimal("2") * dirty_price_raw) / (
-        dirty_price_raw * ONE_BP * ONE_BP
-    )
+
+    if not can_shift_down:
+        dv01 = dirty_price_raw - dirty_up
+        modified_dur = dv01 / (dirty_price_raw * ONE_BP)
+        convexity = Decimal("0")
+    else:
+        dv01 = (dirty_down - dirty_up) / Decimal("2")
+        modified_dur = (dirty_down - dirty_up) / (Decimal("2") * dirty_price_raw * ONE_BP)
+        convexity = (dirty_down + dirty_up - Decimal("2") * dirty_price_raw) / (
+            dirty_price_raw * ONE_BP * ONE_BP
+        )
 
     return PricingResult(
         clean_price=clean_price_raw,
