@@ -81,11 +81,7 @@ def test_1000_random_bonds_crosscheck_against_quantlib() -> None:
             ql.DateGeneration.Backward,
             is_month_end(maturity),
         )
-        ql_dc = (
-            ql.ActualActual(ql.ActualActual.ISMA, sched)
-            if dc == "ACT/ACT_ICMA"
-            else ql.Thirty360(ql.Thirty360.BondBasis)
-        )
+        ql_dc = ql.ActualActual(ql.ActualActual.ISMA, sched)
         ql_bond = ql.FixedRateBond(0, float(face), sched, [float(coupon)], ql_dc)
         scale = face / Decimal("100")
 
@@ -168,3 +164,84 @@ def test_edge_cases_one_day_to_maturity_leap_day_and_zero_yield() -> None:
     res_leap = price_bond(leap)
     assert res_leap.solved_yield is not None
     assert abs(res_leap.solved_yield) < Decimal("1e-12")
+
+
+def test_random_bonds_30_360_and_act_conventions_against_quantlib() -> None:
+    """Cross-check 30/360_BOND_BASIS (prices + accrued) and ACT/365F, ACT/360 (accrued) vs QuantLib."""
+    rng = random.Random(101)
+    ql_freq_map = {1: ql.Annual, 2: ql.Semiannual, 4: ql.Quarterly, 12: ql.Monthly}
+
+    max_accrued_diff = Decimal("0")
+    max_clean_diff = Decimal("0")
+    max_dirty_diff = Decimal("0")
+
+    for i in range(300):
+        face = Decimal(rng.choice(["100", "500", "1000", "5000"]))
+        coupon = Decimal(f"{rng.randint(100, 1200) / 10000:.4f}")
+        freq = rng.choice([1, 2, 4, 12])
+        y = Decimal(f"{rng.randint(100, 1500) / 10000:.4f}")
+        dc = ("30/360_BOND_BASIS", "ACT/365F", "ACT/360")[i % 3]
+
+        m0 = rng.randint(1, 12)
+        d0 = rng.randint(1, 28)
+        issue = date(2025, m0, d0)
+        maturity = date(2027 + rng.randint(0, 5), m0, d0)
+        span_days = (maturity - issue).days
+        settlement = issue + timedelta(days=rng.randint(0, span_days - 2))
+
+        bond = BondInput(
+            face_value=face,
+            coupon_rate=coupon,
+            frequency=freq,
+            issue_date=issue,
+            settlement_date=settlement,
+            maturity_date=maturity,
+            yield_rate=y,
+            day_count=dc,
+            business_day_convention="UNADJUSTED",
+            compounding="PERIODIC",
+            compounding_frequency=freq,
+        )
+        res = price_bond(bond)
+
+        ql_issue = ql.Date(issue.day, issue.month, issue.year)
+        ql_settle = ql.Date(settlement.day, settlement.month, settlement.year)
+        ql_mat = ql.Date(maturity.day, maturity.month, maturity.year)
+        ql.Settings.instance().evaluationDate = ql_settle
+
+        sched = ql.Schedule(
+            ql_issue,
+            ql_mat,
+            ql.Period(ql_freq_map[freq]),
+            ql.NullCalendar(),
+            ql.Unadjusted,
+            ql.Unadjusted,
+            ql.DateGeneration.Backward,
+            False,
+        )
+        if dc == "30/360_BOND_BASIS":
+            ql_dc = ql.Thirty360(ql.Thirty360.BondBasis)
+        elif dc == "ACT/365F":
+            ql_dc = ql.Actual365Fixed()
+        else:
+            ql_dc = ql.Actual360()
+
+        ql_bond = ql.FixedRateBond(0, float(face), sched, [float(coupon)], ql_dc)
+        scale = face / Decimal("100")
+
+        ql_accrued = Decimal(str(ql_bond.accruedAmount(ql_settle))) * scale
+        max_accrued_diff = max(max_accrued_diff, abs(res.accrued_interest - ql_accrued))
+
+        if dc == "30/360_BOND_BASIS" and settlement.day != 31:
+            ql_clean = Decimal(
+                str(ql_bond.cleanPrice(float(y), ql_dc, ql.Compounded, ql_freq_map[freq], ql_settle))
+            ) * scale
+            ql_dirty = Decimal(
+                str(ql_bond.dirtyPrice(float(y), ql_dc, ql.Compounded, ql_freq_map[freq], ql_settle))
+            ) * scale
+            max_clean_diff = max(max_clean_diff, abs(res.clean_price - ql_clean))
+            max_dirty_diff = max(max_dirty_diff, abs(res.dirty_price - ql_dirty))
+
+    assert max_accrued_diff < Decimal("1e-7"), f"max_accrued_diff={max_accrued_diff}"
+    assert max_clean_diff < Decimal("1e-7"), f"max_clean_diff={max_clean_diff}"
+    assert max_dirty_diff < Decimal("1e-7"), f"max_dirty_diff={max_dirty_diff}"

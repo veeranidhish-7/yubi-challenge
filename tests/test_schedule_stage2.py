@@ -248,3 +248,14 @@ def test_quantlib_crosscheck_regular_fixed_coupon_bonds() -> None:
         assert diff < Decimal("1e-8"), f"Diff {diff} too large for {bond}"
 
     assert max_diff < Decimal("1e-8")
+
+
+def test_omitting_issue_date_anchors_schedule_at_settlement() -> None:
+    sched = generate_schedule(
+        maturity_date=date(2028, 1, 15),
+        frequency=1,
+        settlement_date=date(2026, 3, 10),
+    )
+    assert sched[0].accrual_start == date(2026, 3, 10)
+    assert sched[0].accrual_end == date(2027, 1, 15)
+    assert sched[0].is_stub is True

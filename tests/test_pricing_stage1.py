@@ -94,7 +94,7 @@ def test_higher_yield_gives_lower_price(
     )
     p_low = price_bond_from_yield(b_low).dirty_price
     p_high = price_bond_from_yield(b_high).dirty_price
-    assert p_high <= p_low
+    assert p_high < p_low
 
 
 @given(

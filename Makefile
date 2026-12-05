@@ -1,7 +1,7 @@
 .PHONY: run test docker-build docker-run docker-test docker-bench bench clean
 
 IMAGE_NAME := bond-engine:0.1.0
-PYTEST := .venv/bin/pytest
+PYTEST := $(shell [ -x .venv/bin/pytest ] && echo .venv/bin/pytest || echo "python3 -m pytest")
 
 test:
 	$(PYTEST) -v
