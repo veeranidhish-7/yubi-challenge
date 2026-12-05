@@ -205,3 +205,69 @@ def test_settlement_between_accrual_end_and_rolled_payment_date() -> None:
     res = price_bond_from_yield(bond)
     assert res.accrued_interest == Decimal("80")
     assert res.dirty_price == res.clean_price + res.accrued_interest
+
+
+def test_short_first_stub_settled_on_issue_date_matches_quantlib() -> None:
+    issue = date(2026, 3, 15)
+    settlement = date(2026, 3, 15)
+    maturity = date(2028, 7, 15)
+    freq = 2
+    face = Decimal("1000")
+    coupon = Decimal("0.06")
+    y = Decimal("0.07")
+
+    bond = BondInput(
+        face_value=face,
+        coupon_rate=coupon,
+        frequency=freq,
+        issue_date=issue,
+        settlement_date=settlement,
+        maturity_date=maturity,
+        yield_rate=y,
+        day_count="ACT/ACT_ICMA",
+        compounding="PERIODIC",
+        compounding_frequency=freq,
+    )
+    res = price_bond_from_yield(bond)
+    assert res.accrued_interest == Decimal("0")
+
+    ql_settle = ql.Date(15, 3, 2026)
+    ql_mat = ql.Date(15, 7, 2028)
+    ql.Settings.instance().evaluationDate = ql_settle
+    sched = ql.Schedule(
+        ql_settle,
+        ql_mat,
+        ql.Period(ql.Semiannual),
+        ql.NullCalendar(),
+        ql.Unadjusted,
+        ql.Unadjusted,
+        ql.DateGeneration.Backward,
+        False,
+    )
+    ql_dc = ql.ActualActual(ql.ActualActual.ISMA, sched)
+    ql_bond = ql.FixedRateBond(0, float(face), sched, [float(coupon)], ql_dc)
+    ql_clean = Decimal(str(ql_bond.cleanPrice(float(y), ql_dc, ql.Compounded, ql.Semiannual, ql_settle))) * (
+        face / Decimal("100")
+    )
+    assert abs(res.clean_price - ql_clean) < Decimal("1e-8")
+
+
+def test_monthly_bond_with_holidays_and_modified_following() -> None:
+    bond = BondInput(
+        face_value=Decimal("1000"),
+        coupon_rate=Decimal("0.06"),
+        frequency=12,
+        issue_date=date(2026, 1, 31),
+        settlement_date=date(2026, 2, 15),
+        maturity_date=date(2026, 6, 30),
+        yield_rate=Decimal("0.06"),
+        day_count="ACT/ACT_ICMA",
+        business_day_convention="MODIFIED_FOLLOWING",
+        holidays=(date(2026, 5, 29),),
+    )
+    res = price_bond_from_yield(bond)
+    assert len(res.cash_flows) == 5
+    # 2026-05-31 is Sunday -> FOLLOWING is 2026-06-01 (next month), so MODIFIED_FOLLOWING rolls back
+    # to 2026-05-29 (holiday) -> rolls back further to Thursday 2026-05-28.
+    assert res.cash_flows[3].date == date(2026, 5, 28)
+    assert res.dirty_price == res.clean_price + res.accrued_interest
