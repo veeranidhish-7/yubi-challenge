@@ -250,12 +250,51 @@ def test_quantlib_crosscheck_regular_fixed_coupon_bonds() -> None:
     assert max_diff < Decimal("1e-8")
 
 
-def test_omitting_issue_date_anchors_schedule_at_settlement() -> None:
+def test_omitting_issue_date_derives_previous_regular_coupon() -> None:
     sched = generate_schedule(
         maturity_date=date(2028, 1, 15),
         frequency=1,
         settlement_date=date(2026, 3, 10),
     )
-    assert sched[0].accrual_start == date(2026, 3, 10)
+    assert sched[0].accrual_start == date(2026, 1, 15)
     assert sched[0].accrual_end == date(2027, 1, 15)
-    assert sched[0].is_stub is True
+    assert sched[0].is_stub is False
+
+    # Mid-period pricing without issue_date must match pricing with regular issue_date
+    no_issue = BondInput(
+        face_value=Decimal("1000"),
+        coupon_rate=Decimal("0.08"),
+        frequency=1,
+        settlement_date=date(2026, 7, 1),
+        maturity_date=date(2028, 1, 1),
+        yield_rate=Decimal("0.08"),
+    )
+    with_issue = BondInput(
+        face_value=Decimal("1000"),
+        coupon_rate=Decimal("0.08"),
+        frequency=1,
+        issue_date=date(2026, 1, 1),
+        settlement_date=date(2026, 7, 1),
+        maturity_date=date(2028, 1, 1),
+        yield_rate=Decimal("0.08"),
+    )
+    r1 = price_bond_from_yield(no_issue)
+    r2 = price_bond_from_yield(with_issue)
+    assert r1.accrued_interest == Decimal("40")
+    assert r1.clean_price == r2.clean_price
+    assert r1.dirty_price == r2.dirty_price
+
+    # Zero-coupon without issue_date remains unchanged
+    zcb = BondInput(
+        face_value=Decimal("1000"),
+        coupon_rate=Decimal("0"),
+        frequency=0,
+        settlement_date=date(2026, 7, 1),
+        maturity_date=date(2028, 1, 1),
+        yield_rate=Decimal("0.10"),
+        compounding="PERIODIC",
+        compounding_frequency=1,
+    )
+    res_zcb = price_bond_from_yield(zcb)
+    assert res_zcb.accrued_interest == Decimal("0")
+    assert len(res_zcb.cash_flows) == 1

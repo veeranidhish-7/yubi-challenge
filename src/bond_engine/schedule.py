@@ -129,14 +129,18 @@ def generate_schedule(
     grid_dates.reverse()
 
     periods: list[SchedulePeriod] = []
-    # First period: from start_anchor to grid_dates[0].
-    # It is a stub if start_anchor != subtract_months(maturity_date, k * step_months, eom=eom).
+    # First period: from expected_prev (when issue_date is omitted) or issue_date to grid_dates[0].
     expected_prev = subtract_months(maturity_date, k * step_months, eom=eom)
-    first_is_stub = start_anchor != expected_prev
+    if issue_date is None:
+        first_start = expected_prev
+        first_is_stub = False
+    else:
+        first_start = issue_date
+        first_is_stub = issue_date != expected_prev
 
     periods.append(
         SchedulePeriod(
-            accrual_start=start_anchor,
+            accrual_start=first_start,
             accrual_end=grid_dates[0],
             payment_date=adjust_date(grid_dates[0], business_day_convention, holiday_set),
             is_stub=first_is_stub,

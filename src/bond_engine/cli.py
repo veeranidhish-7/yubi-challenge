@@ -19,10 +19,23 @@ def _reject_non_standard_constant(token: str) -> None:
     raise ValidationError(f"Non-standard JSON constant {token!r} is not allowed.")
 
 
+def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj: dict[str, Any] = {}
+    for key, val in pairs:
+        if key in obj:
+            raise ValidationError(f"Duplicate JSON key: {key!r}.")
+        obj[key] = val
+    return obj
+
+
 def parse_json_value(raw_text: str) -> Any:
-    """Parse JSON strictly, rejecting NaN/Infinity constants."""
+    """Parse JSON strictly, rejecting NaN/Infinity constants and duplicate keys."""
     try:
-        return json.loads(raw_text, parse_constant=_reject_non_standard_constant)
+        return json.loads(
+            raw_text,
+            parse_constant=_reject_non_standard_constant,
+            object_pairs_hook=_reject_duplicate_keys,
+        )
     except json.JSONDecodeError as exc:
         raise ValidationError(f"Invalid JSON input: {exc}") from exc
 

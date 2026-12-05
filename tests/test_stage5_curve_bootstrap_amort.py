@@ -119,6 +119,23 @@ def test_amortisation_non_coupon_date_rejected() -> None:
         price_bond(bond)
 
 
+def test_amortisation_without_issue_date_and_past_repayment_rejected() -> None:
+    bond = BondInput(
+        face_value=Decimal("1000"),
+        coupon_rate=Decimal("0.10"),
+        frequency=1,
+        settlement_date=date(2027, 7, 1),
+        maturity_date=date(2028, 1, 1),
+        yield_rate=Decimal("0.08"),
+        amortisation=(
+            AmortisationEvent(date(2027, 1, 1), Decimal("400")),
+            AmortisationEvent(date(2028, 1, 1), Decimal("600")),
+        ),
+    )
+    with pytest.raises(ValidationError, match="issue_date"):
+        price_bond(bond)
+
+
 def test_bootstrap_roundtrip_reproduces_all_input_prices() -> None:
     sample_path = Path(__file__).resolve().parent.parent / "data" / "sample_bootstrap.json"
     payload = json.loads(sample_path.read_text(encoding="utf-8"))

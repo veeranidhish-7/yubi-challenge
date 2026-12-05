@@ -1,7 +1,7 @@
 # AI Assistance & Bug Log
 
 ## AI Tools Used
-- **Claude**: Used to plan and draft `Spec.md`.
+- **Claude**: Used to plan and draft `Spec.md`, and to perform post-implementation code review (identifying issues 1–3 below).
 - **Antigravity (Gemini)**: Used to implement the codebase, tests, Docker setup, and documentation stage by stage.
 
 ## Real Bugs & Wrong Assumptions Log
@@ -15,3 +15,6 @@
 | 3 | Stub-period discounting in `price_bond_from_yield()` divided `remaining_dcf` by the stub's own `total_dcf` (and set `w = 1` when settled on `issue_date`), discounting a short first stub as if it were a full regular period. | Found during strict Stage 3 examiner review and QuantLib `ACT/ACT_ICMA` stub comparison. | Changed `total_dcf` to use `(ref_s0, ref_e0)` and removed the `not current.is_stub` bypass for stub settlements on `issue_date`; now matches QuantLib `ACT/ACT_ICMA` stub pricing to `< 1e-8`. |
 | 5 | `_evaluate_on_zero_curve()` shifted all curve rates down by 1bp without checking whether `min_rate - 1bp <= -m` under `PERIODIC` compounding. | Found during strict Stage 5 examiner review. | Added `can_shift_down` guard before shifting rates down, falling back to forward difference when `min_rate - 1bp <= -m`. |
 | 6 | `estimate_elasticity()` produced `~1e-54` elasticity and `r_squared = 0` on constant-quantity inputs (`[50, 50, 50]`) due to 28-digit Decimal ULP rounding in `sum(ys) / 3 - ln(50)`. | Caught by `test_batch_invalid_workers_and_elasticity_horizontal_demand`. | Added exact check for `len({obs.quantity}) == 1` returning `elasticity = 0`, `standard_error = 0`, `r_squared = 1`. |
+| Review (1) | Omitting `issue_date` anchored `generate_schedule` at `settlement_date` instead of the previous regular coupon date, and allowed amortising bonds without `issue_date` to silently misstate past principal. | Found during Claude post-implementation code review. | Derived previous regular coupon date from the maturity-based schedule when `issue_date` is omitted (zero-coupon unchanged), and rejected amortising bonds without `issue_date` when any amortisation date `<= settlement_date`. |
+| Review (2) | Extreme numeric inputs (e.g., `1e1000000000`, `1e30` face value, or `CONTINUOUS` underflow) could trigger unhandled `Decimal` / `quantize` exceptions instead of exit code `2`. | Found during Claude post-implementation code review. | Added magnitude/underflow guards and `ArithmeticError`/`ValueError` -> `ValidationError` handling in `models.py`, `pricing.py`, `bootstrap.py`, and `elasticity.py`. |
+| Review (3) | `json.loads()` silently overwrote duplicate JSON keys instead of rejecting them. | Found during Claude post-implementation code review. | Added `object_pairs_hook=_reject_duplicate_keys` in `cli.py`'s `parse_json_value()`. |

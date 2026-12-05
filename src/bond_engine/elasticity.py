@@ -86,43 +86,48 @@ def estimate_elasticity(observations: Sequence[DemandObservation]) -> Elasticity
     if len(distinct_prices) < 2:
         raise ValidationError("Elasticity estimation requires differing prices across observations.")
 
-    with localcontext() as ctx:
-        ctx.prec = 28
+    try:
+        with localcontext() as ctx:
+            ctx.prec = 28
 
-        if len({obs.quantity for obs in observations}) == 1:
-            return ElasticityResult(
-                elasticity=Decimal("0"),
-                standard_error=Decimal("0"),
-                intercept=observations[0].quantity.ln(),
-                r_squared=Decimal("1"),
-                n_observations=n,
+            if len({obs.quantity for obs in observations}) == 1:
+                return ElasticityResult(
+                    elasticity=Decimal("0"),
+                    standard_error=Decimal("0"),
+                    intercept=observations[0].quantity.ln(),
+                    r_squared=Decimal("1"),
+                    n_observations=n,
+                )
+
+            xs = [obs.price.ln() for obs in observations]
+            ys = [obs.quantity.ln() for obs in observations]
+
+            n_dec = Decimal(n)
+            x_mean = sum(xs, Decimal("0")) / n_dec
+            y_mean = sum(ys, Decimal("0")) / n_dec
+
+            sxx = sum(((x - x_mean) ** 2 for x in xs), Decimal("0"))
+            sxy = sum(((x - x_mean) * (y - y_mean) for x, y in zip(xs, ys)), Decimal("0"))
+            syy = sum(((y - y_mean) ** 2 for y in ys), Decimal("0"))
+
+            if sxx <= Decimal("0"):
+                raise ValidationError("Price variance must be positive for elasticity estimation.")
+
+            elasticity = sxy / sxx
+            intercept = y_mean - elasticity * x_mean
+
+            ssr = sum(
+                ((y - (intercept + elasticity * x)) ** 2 for x, y in zip(xs, ys)),
+                Decimal("0"),
             )
-
-        xs = [obs.price.ln() for obs in observations]
-        ys = [obs.quantity.ln() for obs in observations]
-
-        n_dec = Decimal(n)
-        x_mean = sum(xs, Decimal("0")) / n_dec
-        y_mean = sum(ys, Decimal("0")) / n_dec
-
-        sxx = sum(((x - x_mean) ** 2 for x in xs), Decimal("0"))
-        sxy = sum(((x - x_mean) * (y - y_mean) for x, y in zip(xs, ys)), Decimal("0"))
-        syy = sum(((y - y_mean) ** 2 for y in ys), Decimal("0"))
-
-        if sxx <= Decimal("0"):
-            raise ValidationError("Price variance must be positive for elasticity estimation.")
-
-        elasticity = sxy / sxx
-        intercept = y_mean - elasticity * x_mean
-
-        ssr = sum(
-            ((y - (intercept + elasticity * x)) ** 2 for x, y in zip(xs, ys)),
-            Decimal("0"),
-        )
-        dof = Decimal(n - 2)
-        s2 = ssr / dof
-        standard_error = (s2 / sxx).sqrt()
-        r_squared = Decimal("1") - (ssr / syy) if syy > Decimal("0") else Decimal("1")
+            dof = Decimal(n - 2)
+            s2 = ssr / dof
+            standard_error = (s2 / sxx).sqrt()
+            r_squared = Decimal("1") - (ssr / syy) if syy > Decimal("0") else Decimal("1")
+    except ValidationError:
+        raise
+    except (ArithmeticError, ValueError) as exc:
+        raise ValidationError(f"Numeric overflow or invalid arithmetic during elasticity estimation: {exc}") from exc
 
     return ElasticityResult(
         elasticity=elasticity,

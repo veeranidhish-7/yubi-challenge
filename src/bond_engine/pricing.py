@@ -80,6 +80,13 @@ def _build_cash_flow_plan(
     # Validate amortisation dates against schedule coupon dates (accrual_end).
     amort_map: dict[date, Decimal] = {}
     if bond.amortisation is not None:
+        if bond.issue_date is None:
+            for event in bond.amortisation:
+                if event.date <= bond.settlement_date:
+                    raise ValidationError(
+                        "'issue_date' is required for amortising bonds with amortisation dates "
+                        "on or before settlement_date."
+                    )
         coupon_dates = {p.accrual_end for p in schedule}
         for event in bond.amortisation:
             if event.date not in coupon_dates:
@@ -242,6 +249,9 @@ def _evaluate_at_yield(
             )
         )
 
+    if dirty_price_raw <= Decimal("0") or not dirty_price_raw.is_finite():
+        raise ValidationError("Discounted bond present value underflowed or is non-positive.")
+
     clean_price_raw = dirty_price_raw - accrued
     macaulay_dur = weighted_t / dirty_price_raw
 
@@ -315,6 +325,9 @@ def _evaluate_on_zero_curve(
             )
         )
 
+    if dirty_price_raw <= Decimal("0") or not dirty_price_raw.is_finite():
+        raise ValidationError("Discounted bond present value underflowed or is non-positive.")
+
     clean_price_raw = dirty_price_raw - accrued
     macaulay_dur = weighted_t / dirty_price_raw
 
@@ -348,38 +361,48 @@ def price_bond_from_yield(bond: BondInput) -> PricingResult:
     """Price a bond given bond.yield_rate (raises ValidationError if yield_rate is None)."""
     if bond.yield_rate is None:
         raise ValidationError("'yield_rate' is required for price_bond_from_yield; use price_bond().")
-    with localcontext() as ctx:
-        ctx.prec = 28
-        accrued, plan = _build_cash_flow_plan(bond)
-        return _evaluate_at_yield(bond, accrued, plan, bond.yield_rate, solved_yield=None)
+    try:
+        with localcontext() as ctx:
+            ctx.prec = 28
+            accrued, plan = _build_cash_flow_plan(bond)
+            return _evaluate_at_yield(bond, accrued, plan, bond.yield_rate, solved_yield=None)
+    except ValidationError:
+        raise
+    except (ArithmeticError, ValueError) as exc:
+        raise ValidationError(f"Numeric overflow or invalid arithmetic during pricing: {exc}") from exc
 
 
 def price_bond(bond: BondInput) -> PricingResult:
     """Price a bond from yield, clean_price (YTM solve), or zero_curve."""
-    with localcontext() as ctx:
-        ctx.prec = 28
-        accrued, plan = _build_cash_flow_plan(bond)
-        if bond.yield_rate is not None:
-            return _evaluate_at_yield(bond, accrued, plan, bond.yield_rate, solved_yield=None)
+    try:
+        with localcontext() as ctx:
+            ctx.prec = 28
+            accrued, plan = _build_cash_flow_plan(bond)
+            if bond.yield_rate is not None:
+                return _evaluate_at_yield(bond, accrued, plan, bond.yield_rate, solved_yield=None)
 
-        if bond.zero_curve is not None:
-            curve = ZeroCurve(
-                points=bond.zero_curve,
+            if bond.zero_curve is not None:
+                curve = ZeroCurve(
+                    points=bond.zero_curve,
+                    compounding=bond.compounding,
+                    compounding_frequency=bond.compounding_frequency,
+                )
+                return _evaluate_on_zero_curve(bond, accrued, plan, curve)
+
+            assert bond.clean_price is not None
+            target_dirty = bond.clean_price + accrued
+            initial_guess = bond.coupon_rate if bond.coupon_rate > Decimal("0") else Decimal("0.05")
+            solved_y = solve_ytm(
+                price_and_deriv_fn=lambda y: _dirty_price_and_deriv(
+                    plan, y, bond.compounding, bond.compounding_frequency
+                ),
+                target_dirty_price=target_dirty,
                 compounding=bond.compounding,
                 compounding_frequency=bond.compounding_frequency,
+                initial_guess=initial_guess,
             )
-            return _evaluate_on_zero_curve(bond, accrued, plan, curve)
-
-        assert bond.clean_price is not None
-        target_dirty = bond.clean_price + accrued
-        initial_guess = bond.coupon_rate if bond.coupon_rate > Decimal("0") else Decimal("0.05")
-        solved_y = solve_ytm(
-            price_and_deriv_fn=lambda y: _dirty_price_and_deriv(
-                plan, y, bond.compounding, bond.compounding_frequency
-            ),
-            target_dirty_price=target_dirty,
-            compounding=bond.compounding,
-            compounding_frequency=bond.compounding_frequency,
-            initial_guess=initial_guess,
-        )
-        return _evaluate_at_yield(bond, accrued, plan, solved_y, solved_yield=solved_y)
+            return _evaluate_at_yield(bond, accrued, plan, solved_y, solved_yield=solved_y)
+    except ValidationError:
+        raise
+    except (ArithmeticError, ValueError) as exc:
+        raise ValidationError(f"Numeric overflow or invalid arithmetic during pricing: {exc}") from exc

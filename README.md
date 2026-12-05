@@ -31,6 +31,7 @@ Deterministic, high-precision fixed-income pricing engine built in Python 3.13.0
 ## Limitations
 - Only short first stubs are generated automatically (no long/back stub overrides).
 - Zero-curve bootstrapping assumes unique maturities and linear interpolation on zero rates (`ACT/365F`).
-- `ACT/365F`, `ACT/360`, and EOM `30/360_BOND_BASIS` mid-period discounting follow Section 11's `(remaining/total + idx)/freq` rule, which differs from QuantLib's cumulative `yearFraction(settle, cf_date)` discounting.
-- Omitting `issue_date` anchors schedule generation at `settlement_date`; for mid-period settlements, `issue_date` must be provided to avoid treating the first period as a short stub starting on `settlement_date`.
+- `ACT/365F`, `ACT/360`, and EOM `30/360_BOND_BASIS` mid-period discounting follow Section 11's `(remaining/total + idx)/freq` rule, which differs from QuantLib's cumulative `yearFraction(settle, cf_date)` discounting; the `30/360` QuantLib price comparison also skips settlements on day 31 due to `30/360_BOND_BASIS` non-additivity.
+- Omitting `issue_date` derives the previous regular coupon date from the maturity-based backward schedule (no stub); amortising bonds without `issue_date` are rejected if any amortisation date is on or before `settlement_date`.
+- A printed 6-decimal `bootstrap` zero curve reprices instruments only approximately due to 6-decimal output rounding.
 - `elasticity` sample data in `data/sample_elasticity.json` is synthetic.

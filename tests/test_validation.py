@@ -141,3 +141,40 @@ def test_raw_json_nan_infinity_rejected() -> None:
         parse_json_payload('{"face_value": NaN}')
     with pytest.raises(ValidationError, match="Non-standard JSON constant"):
         parse_json_payload('{"face_value": Infinity}')
+
+
+def test_duplicate_json_keys_rejected(tmp_path: Path) -> None:
+    from bond_engine.cli import parse_json_value, run_cli
+
+    with pytest.raises(ValidationError, match="Duplicate JSON key"):
+        parse_json_value('{"face_value": "1000", "face_value": "2000"}')
+
+    with pytest.raises(ValidationError, match="Duplicate JSON key"):
+        parse_json_value('{"items": [{"a": "1", "a": "2"}]}')
+
+    dup_file = tmp_path / "dup.json"
+    dup_file.write_text(
+        '{"face_value": "1000", "face_value": "2000", "coupon_rate": "0.08", '
+        '"frequency": 1, "settlement_date": "2026-01-01", "maturity_date": "2029-01-01", "yield": "0.08"}',
+        encoding="utf-8",
+    )
+    assert run_cli(["price", "--input", str(dup_file)]) == 2
+
+
+def test_extreme_numbers_return_validation_error_exit_code_2(tmp_path: Path) -> None:
+    from bond_engine.cli import run_cli
+
+    extreme_cases = [
+        '{"face_value": "1000", "coupon_rate": "0.08", "frequency": 1, "compounding": "CONTINUOUS", '
+        '"settlement_date": "2026-01-01", "maturity_date": "2029-01-01", "yield": "1e50"}',
+        '{"face_value": "1e1000000000", "coupon_rate": "0.08", "frequency": 1, '
+        '"settlement_date": "2026-01-01", "maturity_date": "2029-01-01", "yield": "0.08"}',
+        '{"face_value": "1000", "coupon_rate": "0.08", "frequency": 1, '
+        '"settlement_date": "2026-01-01", "maturity_date": "2029-01-01", "clean_price": "1e100"}',
+        '{"face_value": "1e30", "coupon_rate": "0.08", "frequency": 1, '
+        '"settlement_date": "2026-01-01", "maturity_date": "2029-01-01", "yield": "0.08"}',
+    ]
+    for idx, raw in enumerate(extreme_cases):
+        p = tmp_path / f"extreme_{idx}.json"
+        p.write_text(raw, encoding="utf-8")
+        assert run_cli(["price", "--input", str(p)]) == 2

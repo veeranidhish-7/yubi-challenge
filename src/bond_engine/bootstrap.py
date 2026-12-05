@@ -186,56 +186,61 @@ def bootstrap_zero_curve(
                 f"Duplicate maturity_date in bootstrap instruments: {sorted_bonds[i].maturity_date}."
             )
 
-    with localcontext() as ctx:
-        ctx.prec = 28
-        known_points: list[ZeroCurvePoint] = []
+    try:
+        with localcontext() as ctx:
+            ctx.prec = 28
+            known_points: list[ZeroCurvePoint] = []
 
-        for bond in sorted_bonds:
-            if bond.clean_price is None:
-                raise ValidationError("All bootstrap instruments must specify 'clean_price'.")
+            for bond in sorted_bonds:
+                if bond.clean_price is None:
+                    raise ValidationError("All bootstrap instruments must specify 'clean_price'.")
 
-            accrued, plan = _build_cash_flow_plan(bond)
-            target_dirty = bond.clean_price + accrued
-            cf_times = [
-                (year_fraction(settlement_date, pay_date, "ACT/365F"), amount)
-                for pay_date, amount, _, _ in plan
-            ]
-            tenor_i = year_fraction(settlement_date, bond.maturity_date, "ACT/365F")
+                accrued, plan = _build_cash_flow_plan(bond)
+                target_dirty = bond.clean_price + accrued
+                cf_times = [
+                    (year_fraction(settlement_date, pay_date, "ACT/365F"), amount)
+                    for pay_date, amount, _, _ in plan
+                ]
+                tenor_i = year_fraction(settlement_date, bond.maturity_date, "ACT/365F")
 
-            def _eval_and_deriv(r_i: Decimal) -> tuple[Decimal, Decimal]:
-                trial_curve = ZeroCurve(
-                    points=tuple(known_points + [ZeroCurvePoint(tenor_years=tenor_i, rate=r_i)]),
+                def _eval_and_deriv(r_i: Decimal) -> tuple[Decimal, Decimal]:
+                    trial_curve = ZeroCurve(
+                        points=tuple(known_points + [ZeroCurvePoint(tenor_years=tenor_i, rate=r_i)]),
+                        compounding=compounding,
+                        compounding_frequency=compounding_frequency,
+                    )
+                    dirty = Decimal("0")
+                    for t_j, amt in cf_times:
+                        dirty += amt * trial_curve.discount_factor_at_time(t_j)
+                    # Forward finite difference for smooth derivative (handles linear interpolation cleanly)
+                    eps = Decimal("1e-7")
+                    c_up = ZeroCurve(
+                        points=tuple(known_points + [ZeroCurvePoint(tenor_years=tenor_i, rate=r_i + eps)]),
+                        compounding=compounding,
+                        compounding_frequency=compounding_frequency,
+                    )
+                    dirty_up = sum(
+                        (amt * c_up.discount_factor_at_time(t_j) for t_j, amt in cf_times),
+                        Decimal("0"),
+                    )
+                    dp_dr = (dirty_up - dirty) / eps
+                    return dirty, dp_dr
+
+                guess = known_points[-1].rate if known_points else (
+                    bond.coupon_rate if bond.coupon_rate > Decimal("0") else Decimal("0.05")
+                )
+                solved_r = solve_ytm(
+                    price_and_deriv_fn=_eval_and_deriv,
+                    target_dirty_price=target_dirty,
                     compounding=compounding,
                     compounding_frequency=compounding_frequency,
+                    initial_guess=guess,
                 )
-                dirty = Decimal("0")
-                for t_j, amt in cf_times:
-                    dirty += amt * trial_curve.discount_factor_at_time(t_j)
-                # Central finite difference for smooth derivative (handles linear interpolation cleanly)
-                eps = Decimal("1e-7")
-                c_up = ZeroCurve(
-                    points=tuple(known_points + [ZeroCurvePoint(tenor_years=tenor_i, rate=r_i + eps)]),
-                    compounding=compounding,
-                    compounding_frequency=compounding_frequency,
-                )
-                dirty_up = sum(
-                    (amt * c_up.discount_factor_at_time(t_j) for t_j, amt in cf_times),
-                    Decimal("0"),
-                )
-                dp_dr = (dirty_up - dirty) / eps
-                return dirty, dp_dr
-
-            guess = known_points[-1].rate if known_points else (
-                bond.coupon_rate if bond.coupon_rate > Decimal("0") else Decimal("0.05")
-            )
-            solved_r = solve_ytm(
-                price_and_deriv_fn=_eval_and_deriv,
-                target_dirty_price=target_dirty,
-                compounding=compounding,
-                compounding_frequency=compounding_frequency,
-                initial_guess=guess,
-            )
-            known_points.append(ZeroCurvePoint(tenor_years=tenor_i, rate=solved_r))
+                known_points.append(ZeroCurvePoint(tenor_years=tenor_i, rate=solved_r))
+    except ValidationError:
+        raise
+    except (ArithmeticError, ValueError) as exc:
+        raise ValidationError(f"Numeric overflow or invalid arithmetic during bootstrapping: {exc}") from exc
 
     return BootstrapResult(
         settlement_date=settlement_date,

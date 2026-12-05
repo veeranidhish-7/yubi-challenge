@@ -50,7 +50,10 @@ class ValidationError(ValueError):
 
 def format_decimal_6(value: Decimal) -> str:
     """Format a Decimal as a string with 6 decimal places using ROUND_HALF_EVEN."""
-    return str(value.quantize(OUTPUT_QUANT, rounding=ROUND_HALF_EVEN))
+    try:
+        return str(value.quantize(OUTPUT_QUANT, rounding=ROUND_HALF_EVEN))
+    except InvalidOperation as exc:
+        raise ValidationError(f"Numeric value {value} is out of range for 6-decimal formatting.") from exc
 
 
 def _parse_decimal_str(value: Any, field_name: str) -> Decimal:
@@ -67,6 +70,8 @@ def _parse_decimal_str(value: Any, field_name: str) -> Decimal:
 
     if not d.is_finite():
         raise ValidationError(f"'{field_name}' must be finite (no NaN or Infinity), got {value!r}.")
+    if d != Decimal("0") and abs(d.adjusted()) > 1000:
+        raise ValidationError(f"'{field_name}' magnitude is out of supported range, got {value!r}.")
     return d
 
 
