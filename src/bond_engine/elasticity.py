@@ -89,6 +89,15 @@ def estimate_elasticity(observations: Sequence[DemandObservation]) -> Elasticity
     with localcontext() as ctx:
         ctx.prec = 28
 
+        if len({obs.quantity for obs in observations}) == 1:
+            return ElasticityResult(
+                elasticity=Decimal("0"),
+                standard_error=Decimal("0"),
+                intercept=observations[0].quantity.ln(),
+                r_squared=Decimal("1"),
+                n_observations=n,
+            )
+
         xs = [obs.price.ln() for obs in observations]
         ys = [obs.quantity.ln() for obs in observations]
 
