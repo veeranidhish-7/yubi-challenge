@@ -53,7 +53,7 @@ def test_non_whole_period_rejected_in_stage1() -> None:
         maturity_date=date(2027, 6, 15),
         yield_rate=Decimal("0.08"),
     )
-    with pytest.raises(ValidationError, match="settlement on coupon dates"):
+    with pytest.raises(ValidationError, match="Stage 3 day-count"):
         price_bond_from_yield(bond)
 
 

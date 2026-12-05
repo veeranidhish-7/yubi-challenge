@@ -1,4 +1,4 @@
-"""Fixed-coupon and zero-coupon bond pricing from yield (Stage 1: coupon-date settlement)."""
+"""Fixed-coupon and zero-coupon bond pricing from yield (Stage 2: schedule integration)."""
 
 from __future__ import annotations
 
@@ -6,31 +6,18 @@ from datetime import date
 from decimal import Decimal, localcontext
 
 from bond_engine.models import BondInput, CashFlowRow, PricingResult, ValidationError
+from bond_engine.schedule import generate_schedule, is_month_end
 
 
-def _add_months(d: date, months: int) -> date:
-    """Add exact calendar months to a date, clamping day to month end if needed."""
-    total_months = (d.year * 12 + (d.month - 1)) + months
-    year = total_months // 12
-    month = (total_months % 12) + 1
-    is_leap = (year % 4 == 0 and year % 100 != 0) or (year % 400 == 0)
-    days_in_month = (31, 29 if is_leap else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)[month - 1]
-    day = min(d.day, days_in_month)
-    return date(year, month, day)
-
-
-def _whole_period_count(settlement: date, maturity: date, period_frequency: int) -> int:
-    """Return number of whole periods between settlement and maturity.
-
-    Stage 1 supports settlement on coupon dates (whole periods) only.
-    """
+def _whole_period_count_zero_coupon(settlement: date, maturity: date, period_frequency: int) -> int:
+    """Return number of whole compounding periods between settlement and maturity for zero-coupon bonds."""
     step_months = 12 // period_frequency
     total_months = (maturity.year - settlement.year) * 12 + (maturity.month - settlement.month)
-    if total_months <= 0 or total_months % step_months != 0 or maturity.day != settlement.day:
+    same_anchor = maturity.day == settlement.day or (is_month_end(maturity) and is_month_end(settlement))
+    if total_months <= 0 or total_months % step_months != 0 or not same_anchor:
         raise ValidationError(
-            "Stage 1 supports only settlement on coupon dates (whole periods between "
-            f"settlement_date and maturity_date; got {settlement} to {maturity} "
-            f"with period frequency={period_frequency})."
+            "Stage 2 supports only whole periods between settlement_date and maturity_date "
+            f"for zero-coupon pricing (got {settlement} to {maturity} with period frequency={period_frequency})."
         )
     return total_months // step_months
 
@@ -50,7 +37,21 @@ def _discount_factor(
 
 
 def price_bond_from_yield(bond: BondInput) -> PricingResult:
-    """Price a fixed-coupon or zero-coupon bullet bond from yield (Stage 1)."""
+    """Price a fixed-coupon or zero-coupon bullet bond from yield using the generated schedule."""
+    schedule = generate_schedule(
+        maturity_date=bond.maturity_date,
+        frequency=bond.frequency,
+        issue_date=bond.issue_date,
+        settlement_date=bond.settlement_date,
+        business_day_convention=bond.business_day_convention,
+        holidays=bond.holidays,
+    )
+    future_periods = [
+        p for p in schedule if p.accrual_end > bond.settlement_date and p.payment_date > bond.settlement_date
+    ]
+    if not future_periods:
+        raise ValidationError("No future cash flows remain after settlement_date.")
+
     with localcontext() as ctx:
         ctx.prec = 28
 
@@ -58,29 +59,36 @@ def price_bond_from_yield(bond: BondInput) -> PricingResult:
         dirty_price_raw = Decimal("0")
 
         if bond.frequency == 0:
-            # Zero-coupon bond: single cash flow at maturity.
             period_freq = bond.compounding_frequency if bond.compounding_frequency is not None else 1
-            n_periods = _whole_period_count(bond.settlement_date, bond.maturity_date, period_freq)
+            n_periods = _whole_period_count_zero_coupon(bond.settlement_date, bond.maturity_date, period_freq)
             t_years = Decimal(n_periods) / Decimal(period_freq)
             df = _discount_factor(bond.yield_rate, t_years, bond.compounding, bond.compounding_frequency)
             pv = bond.face_value * df
             dirty_price_raw = pv
             rows.append(
                 CashFlowRow(
-                    date=bond.maturity_date,
+                    date=future_periods[0].payment_date,
                     amount=bond.face_value,
                     discount_factor=df,
                     present_value=pv,
                 )
             )
         else:
-            n_periods = _whole_period_count(bond.settlement_date, bond.maturity_date, bond.frequency)
-            step_months = 12 // bond.frequency
+            if future_periods[0].accrual_start != bond.settlement_date:
+                raise ValidationError(
+                    "Pricing with mid-period settlement requires Stage 3 day-count and accrued interest "
+                    f"(settlement_date={bond.settlement_date}, period start={future_periods[0].accrual_start})."
+                )
+            if any(p.is_stub for p in future_periods):
+                raise ValidationError(
+                    "Pricing a stub coupon period requires Stage 3 day-count fractions."
+                )
+
             freq_dec = Decimal(bond.frequency)
             coupon_amount = (bond.face_value * bond.coupon_rate) / freq_dec
+            n_periods = len(future_periods)
 
-            for k in range(1, n_periods + 1):
-                cf_date = _add_months(bond.settlement_date, k * step_months)
+            for k, period in enumerate(future_periods, start=1):
                 amount = coupon_amount + (bond.face_value if k == n_periods else Decimal("0"))
                 t_years = Decimal(k) / freq_dec
                 df = _discount_factor(bond.yield_rate, t_years, bond.compounding, bond.compounding_frequency)
@@ -88,14 +96,13 @@ def price_bond_from_yield(bond: BondInput) -> PricingResult:
                 dirty_price_raw += pv
                 rows.append(
                     CashFlowRow(
-                        date=cf_date,
+                        date=period.payment_date,
                         amount=amount,
                         discount_factor=df,
                         present_value=pv,
                     )
                 )
 
-    # Settlement on a coupon date: clean_price == dirty_price (no intermediate rounding).
     return PricingResult(
         clean_price=dirty_price_raw,
         dirty_price=dirty_price_raw,
